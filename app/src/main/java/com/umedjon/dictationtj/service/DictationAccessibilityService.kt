@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
@@ -12,6 +14,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +34,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.view.ViewCompat
@@ -40,6 +45,7 @@ import com.umedjon.dictationtj.NotificationChannels
 import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.HistoryItem
+import com.umedjon.dictationtj.data.LiveLangMode
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.util.AudioUtils
 import com.umedjon.dictationtj.util.TtsHelper
@@ -69,6 +75,7 @@ class DictationAccessibilityService : AccessibilityService() {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayVisible = false
     private var modalOverlayView: View? = null
+    private var modalBackCallback: Any? = null
     private var modalPlayer: MediaPlayer? = null
     private var modalPlayingIndex: Int = -1
     private var lastImeVisible = false
@@ -260,9 +267,28 @@ class DictationAccessibilityService : AccessibilityService() {
         }
         val x = if (s.overlayCustomPos) s.overlayX.coerceIn(4, (screenW - btnWidth - 4).coerceAtLeast(4)) else defaultX
 
-        // Always anchor right ABOVE the real top edge of Gboard when open, never covering keys!
+        // Anchor strictly ABOVE the active input row + Send button when IME is open, never covering them!
         val y = if (imeRect != null) {
-            val aboveIme = imeRect.top - btnHeight - dp(8)
+            val aboveIme = if (!s.overlayCustomPos) {
+                val inputRect = Rect()
+                val hasInput = runCatching {
+                    val n = findEditableNode() ?: return@runCatching false
+                    n.getBoundsInScreen(inputRect)
+                    true
+                }.getOrDefault(false)
+                val validInput = hasInput &&
+                    inputRect.width() > 0 &&
+                    inputRect.height() > 0 &&
+                    inputRect.top > topSafe &&
+                    inputRect.bottom <= imeRect.top + dp(24)
+                if (validInput) {
+                    minOf(imeRect.top, inputRect.top) - btnHeight - dp(12)
+                } else {
+                    imeRect.top - btnHeight - dp(64)
+                }
+            } else {
+                imeRect.top - btnHeight - dp(8)
+            }
             val chosen = if (s.overlayCustomPos) s.overlayY.coerceAtMost(aboveIme) else aboveIme
             chosen.coerceIn(topSafe, (screenH - btnHeight - margin).coerceAtLeast(topSafe))
         } else if (s.overlayCustomPos) {
@@ -468,11 +494,36 @@ class DictationAccessibilityService : AccessibilityService() {
         modalPlayingIndex = -1
     }
 
+    private fun registerModalBackCallback(view: View) {
+        if (Build.VERSION.SDK_INT < 33 || modalBackCallback != null) return
+        runCatching {
+            val dispatcher = view.findOnBackInvokedDispatcher() ?: return@runCatching
+            val cb = OnBackInvokedCallback {
+                dismissModalOverlay(restoreInputFocus = true)
+            }
+            dispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                cb,
+            )
+            modalBackCallback = cb
+        }
+    }
+
+    private fun unregisterModalBackCallback(view: View) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val cb = modalBackCallback as? OnBackInvokedCallback ?: return
+        runCatching {
+            view.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+        }
+        modalBackCallback = null
+    }
+
     fun dismissModalOverlay(restoreInputFocus: Boolean = false) {
         mainHandler.post {
             stopModalPlayer()
             val v = modalOverlayView
             if (v != null) {
+                unregisterModalBackCallback(v)
                 runCatching { windowManager?.removeView(v) }
                 modalOverlayView = null
             }
@@ -485,6 +536,7 @@ class DictationAccessibilityService : AccessibilityService() {
     private fun removeModalOverlayImmediate() {
         stopModalPlayer()
         val v = modalOverlayView ?: return
+        unregisterModalBackCallback(v)
         runCatching { windowManager?.removeView(v) }
         modalOverlayView = null
     }
@@ -522,11 +574,31 @@ class DictationAccessibilityService : AccessibilityService() {
         val wm = windowManager ?: return
         removeModalOverlayImmediate()
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#88000000"))
+        val root = object : FrameLayout(this@DictationAccessibilityService) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    dismissModalOverlay(restoreInputFocus = true)
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
+            setBackgroundColor(Color.TRANSPARENT)
             isClickable = true
-            isFocusable = false
+            isFocusable = true
+            isFocusableInTouchMode = true
             setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    registerModalBackCallback(v)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    unregisterModalBackCallback(v)
+                }
+            })
         }
         card.isClickable = true
         val cardLp = FrameLayout.LayoutParams(
@@ -545,12 +617,15 @@ class DictationAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
-        )
+        ).apply {
+            dimAmount = 0.45f
+        }
         runCatching {
             wm.addView(root, wmLp)
             modalOverlayView = root
+            root.requestFocus()
             mainHandler.postDelayed({
                 if (modalOverlayView === root && focusTarget.isAttachedToWindow) {
                     runCatching {
@@ -559,6 +634,130 @@ class DictationAccessibilityService : AccessibilityService() {
                     }
                 }
             }, 150L)
+        }
+    }
+
+    fun showQuickSettingsOverlay() {
+        mainHandler.post {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            val titleView = TextView(this).apply {
+                text = getString(R.string.overlay_quick_settings_title)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(10))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val onLabel = getString(R.string.overlay_toggle_on)
+            val offLabel = getString(R.string.overlay_toggle_off)
+
+            val modelBtn = makeModalButton("", "#263238")
+            val langBtn = makeModalButton("", "#263238")
+            val smartBtn = makeModalButton("", "#263238")
+            val autoSendBtn = makeModalButton("", "#263238")
+
+            fun refreshButtons() {
+                val cur = PrefsStore.settings.value
+                val langEnum = LiveLangMode.entries.find { it.value == cur.liveLangMode } ?: LiveLangMode.TG_RU
+                val isEleven = Defaults.isElevenLabs(cur.transcribeModel)
+                modelBtn.text = getString(R.string.overlay_qs_model, cur.transcribeModel)
+                modelBtn.contentDescription = modelBtn.text
+                langBtn.text = getString(R.string.overlay_qs_lang, langEnum.label)
+                langBtn.contentDescription = langBtn.text
+                if (isEleven) {
+                    val stateTxt = if (cur.elevenSmartEdit) onLabel else offLabel
+                    smartBtn.text = getString(R.string.overlay_qs_transcript_edit, stateTxt)
+                } else {
+                    val stateTxt = if (cur.transcribeSmartMode) onLabel else offLabel
+                    smartBtn.text = getString(R.string.overlay_qs_smart, stateTxt)
+                }
+                smartBtn.contentDescription = smartBtn.text
+                val sendTxt = if (cur.autoSend) onLabel else offLabel
+                autoSendBtn.text = getString(R.string.overlay_qs_auto_send, sendTxt)
+                autoSendBtn.contentDescription = autoSendBtn.text
+            }
+
+            modelBtn.setOnClickListener {
+                val cur = PrefsStore.settings.value
+                val list = cur.transcribeModels.ifEmpty { Defaults.TRANSCRIBE_MODELS }
+                val idx = list.indexOf(cur.transcribeModel)
+                val next = list[(idx + 1) % list.size]
+                PrefsStore.update { it.copy(transcribeModel = next) }
+                refreshButtons()
+                TtsHelper.speak(next)
+            }
+            langBtn.setOnClickListener {
+                val cur = PrefsStore.settings.value
+                val entries = LiveLangMode.entries
+                val idx = entries.indexOfFirst { it.value == cur.liveLangMode }.coerceAtLeast(0)
+                val next = entries[(idx + 1) % entries.size]
+                PrefsStore.update { it.copy(liveLangMode = next.value) }
+                refreshButtons()
+                TtsHelper.speak(next.label)
+            }
+            smartBtn.setOnClickListener {
+                val cur = PrefsStore.settings.value
+                if (Defaults.isElevenLabs(cur.transcribeModel)) {
+                    val nv = !cur.elevenSmartEdit
+                    PrefsStore.update { it.copy(elevenSmartEdit = nv) }
+                    refreshButtons()
+                    TtsHelper.speak(smartBtn.text.toString())
+                } else {
+                    val nv = !cur.transcribeSmartMode
+                    PrefsStore.update { it.copy(transcribeSmartMode = nv) }
+                    refreshButtons()
+                    TtsHelper.speak(smartBtn.text.toString())
+                }
+            }
+            autoSendBtn.setOnClickListener {
+                val nv = !PrefsStore.settings.value.autoSend
+                PrefsStore.update { it.copy(autoSend = nv) }
+                refreshButtons()
+                TtsHelper.speak(autoSendBtn.text.toString())
+            }
+
+            val fullSettingsBtn = makeModalButton(
+                text = getString(R.string.overlay_full_settings),
+                bgColorHex = "#1B6EF3",
+            )
+            fullSettingsBtn.setOnClickListener {
+                dismissModalOverlay(restoreInputFocus = false)
+                runCatching {
+                    startActivity(Intent(this@DictationAccessibilityService, MainActivity::class.java).apply {
+                        putExtra("open_settings", true)
+                        putExtra("tab", 1)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                }
+            }
+
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+
+            refreshButtons()
+            val gap = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+            card.addView(modelBtn, gap)
+            card.addView(langBtn, LinearLayout.LayoutParams(gap))
+            card.addView(smartBtn, LinearLayout.LayoutParams(gap))
+            card.addView(autoSendBtn, LinearLayout.LayoutParams(gap))
+            card.addView(fullSettingsBtn, LinearLayout.LayoutParams(gap))
+            card.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)),
+            )
+
+            showModalOverlayCard(card, titleView)
         }
     }
 
@@ -923,32 +1122,86 @@ class DictationAccessibilityService : AccessibilityService() {
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
     }
 
-    fun findEditableNode(): AccessibilityNodeInfo? {
-        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        if (focused != null && focused.isEditable) return focused
+    private fun isAppWindow(w: AccessibilityWindowInfo): Boolean =
+        w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+            w.type != AccessibilityWindowInfo.TYPE_SYSTEM
 
-        val windows = runCatching { windows }.getOrNull().orEmpty()
-        for (w in windows) {
-            val root = runCatching { w.root }.getOrNull() ?: continue
-            val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (f != null && f.isEditable) return f
+    private fun resolveEditableNear(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable) return node
+        // BFS for nearest editable descendant (common in Compose/Gemini wrappers).
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { queue.addLast(it) }
+        }
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 120) {
+            val cur = queue.removeFirst()
+            visited++
+            if (cur.isEditable) return cur
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        val parent = runCatching { node.parent }.getOrNull()
+        if (parent != null && parent.isEditable) return parent
+        return null
+    }
+
+    fun findEditableNode(): AccessibilityNodeInfo? {
+        val appRoots = buildList {
+            runCatching { windows }.getOrNull().orEmpty()
+                .filter { isAppWindow(it) }
+                .forEach { w ->
+                    runCatching { w.root }.getOrNull()?.let { add(it) }
+                }
         }
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
-        if (activeRoot != null) {
-            findFirstEditable(activeRoot)?.let { return it }
+
+        // 1) Input focus (keyboard/cursor focus)
+        val inputFocused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (inputFocused != null && inputFocused.isEditable) return inputFocused
+        for (root in appRoots) {
+            val f = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            if (f != null && f.isEditable) return f
         }
-        for (w in windows) {
-            val root = runCatching { w.root }.getOrNull() ?: continue
-            findFirstEditable(root)?.let { return it }
+
+        // 2) Accessibility focus (screen reader green cursor without keyboard open)
+        val a11yFocused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }.getOrNull()
+        if (a11yFocused != null) {
+            resolveEditableNear(a11yFocused)?.let { return it }
+        }
+        for (root in appRoots) {
+            val f = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }.getOrNull()
+            if (f != null) {
+                resolveEditableNear(f)?.let { return it }
+            }
+        }
+
+        // 3) Traverse active root, then remaining app windows (excluding IME / system UI)
+        val searchRoots = buildList {
+            if (activeRoot != null) add(activeRoot)
+            appRoots.forEach { if (it != activeRoot) add(it) }
+        }
+        for (root in searchRoots) {
+            findEditableByPredicate(root) { it.isEditable && it.isFocused }?.let { return it }
+        }
+        for (root in searchRoots) {
+            findEditableByPredicate(root) { it.isEditable && it.isAccessibilityFocused }?.let { return it }
+        }
+        for (root in searchRoots) {
+            findEditableByPredicate(root) { it.isEditable && it.isVisibleToUser }?.let { return it }
         }
         return null
     }
 
-    private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isEditable && node.isFocused) return node
+    private fun findEditableByPredicate(
+        node: AccessibilityNodeInfo,
+        predicate: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo? {
+        if (predicate(node)) return node
         for (i in 0 until node.childCount) {
             val ch = node.getChild(i) ?: continue
-            findFirstEditable(ch)?.let { return it }
+            findEditableByPredicate(ch, predicate)?.let { return it }
         }
         return null
     }
@@ -976,7 +1229,7 @@ class DictationAccessibilityService : AccessibilityService() {
         val node = lastDraftNode?.takeIf { runCatching { it.refresh() }.getOrDefault(false) } ?: findEditableNode() ?: return false
         lastDraftNode = node
         val full = compose(draftBaseText, preview)
-        return setNodeText(node, full, keepFocus = true)
+        return setNodeText(node, full, keepFocus = true, allowFallback = false)
     }
 
     fun commitFinal(finalText: String, replaceAll: Boolean = false): Boolean {
@@ -1065,11 +1318,34 @@ class DictationAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun setNodeText(node: AccessibilityNodeInfo, text: String, keepFocus: Boolean): Boolean {
+    private fun setNodeText(
+        node: AccessibilityNodeInfo,
+        text: String,
+        keepFocus: Boolean,
+        allowFallback: Boolean = true,
+    ): Boolean {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val ok = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+        var ok = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+        if (!ok && allowFallback) {
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+            runCatching { node.refresh() }
+            ok = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+            if (!ok) {
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                runCatching { Thread.sleep(60L) }
+                runCatching { node.refresh() }
+                ok = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+            }
+            if (!ok && text.isNotEmpty()) {
+                ok = runCatching {
+                    val cm = getSystemService(ClipboardManager::class.java) ?: return@runCatching false
+                    cm.setPrimaryClip(ClipData.newPlainText("DictationTJ", text))
+                    node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                }.getOrDefault(false)
+            }
+        }
         if (ok && keepFocus && !node.isFocused) {
             runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
         }

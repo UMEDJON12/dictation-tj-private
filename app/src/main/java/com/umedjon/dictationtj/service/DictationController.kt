@@ -189,6 +189,7 @@ object DictationController {
             TtsHelper.speak(msg)
             TtsHelper.toast(msg, long = true)
             TtsHelper.vibrate(250)
+            TtsHelper.playError()
             return
         }
 
@@ -208,7 +209,7 @@ object DictationController {
         }
         TtsHelper.duckBriefly()
         TtsHelper.vibrate(80)
-        TtsHelper.playClick()
+        TtsHelper.playStart()
 
         // Start streaming backend
         when (engine) {
@@ -253,6 +254,7 @@ object DictationController {
                             _statusMessage.value = msg
                             TtsHelper.speak(msg)
                             TtsHelper.toast(msg, long = true)
+                            TtsHelper.playError()
                         }
                     }
                 }
@@ -312,7 +314,7 @@ object DictationController {
                 TtsHelper.postMain {
                     _state.value = DictationUiState.PROCESSING
                     _statusMessage.value = "Обработка..."
-                    TtsHelper.playClick()
+                    TtsHelper.playStop()
                     TtsHelper.vibrate(80)
                     stopMicForeground(context)
                 }
@@ -332,6 +334,7 @@ object DictationController {
                                 }
                                 TtsHelper.speak(errMsg)
                                 TtsHelper.vibrate(250)
+                                TtsHelper.playError()
                                 showRetryOrToast(
                                     context = context,
                                     title = "Ошибка TinyASR",
@@ -388,6 +391,7 @@ object DictationController {
                                     _statusMessage.value = errMsg
                                     TtsHelper.speak(errMsg)
                                     TtsHelper.vibrate(250)
+                                    TtsHelper.playError()
                                     showRetryOrToast(
                                         context = context,
                                         title = context.getString(R.string.overlay_error_title),
@@ -429,6 +433,7 @@ object DictationController {
                                     _statusMessage.value = errMsg
                                     TtsHelper.speak(errMsg)
                                     TtsHelper.vibrate(250)
+                                    TtsHelper.playError()
                                     showRetryOrToast(
                                         context = context,
                                         title = context.getString(R.string.overlay_error_title),
@@ -451,6 +456,7 @@ object DictationController {
                     TtsHelper.speak(msg)
                     TtsHelper.toast(msg, long = true)
                     TtsHelper.vibrate(250)
+                    TtsHelper.playError()
                 }
             }
         )
@@ -533,6 +539,7 @@ object DictationController {
             _statusMessage.value = msg
             TtsHelper.speak(msg)
             TtsHelper.vibrate(250)
+            TtsHelper.playError()
             showRetryOrToast(
                 context = context,
                 title = context.getString(R.string.overlay_error_title),
@@ -579,6 +586,7 @@ object DictationController {
             _state.value = DictationUiState.IDLE
             _statusMessage.value = emptyTitle
             TtsHelper.speak(emptyTitle)
+            TtsHelper.playError()
             showRetryOrToast(
                 context = context,
                 title = emptyTitle,
@@ -624,6 +632,7 @@ object DictationController {
                             _state.value = DictationUiState.IDLE
                             _statusMessage.value = "Ошибка ИИ: ${e.message}"
                             TtsHelper.speak("Ошибка ИИ: ${e.message}")
+                            TtsHelper.playError()
                         }
                     )
                 }
@@ -661,18 +670,23 @@ object DictationController {
         // TtsHelper no longer uses a bundled TextToSpeech engine, so only the screen reader speaks.
         TtsHelper.speak(finalText, delayMs = if (s.autoSend) 250L else 80L)
         TtsHelper.vibrate(80)
-        TtsHelper.playClick()
+        TtsHelper.playDone()
     }
 
     fun executeCommand(context: Context, action: VoiceCommandProcessor.Action) {
         val s = PrefsStore.settings.value
         when (action) {
             VoiceCommandProcessor.Action.OpenSettings -> {
-                context.startActivity(Intent(context, MainActivity::class.java).apply {
-                    putExtra("open_settings", true)
-                    putExtra("tab", 1)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                })
+                val svc = DictationAccessibilityService.instance
+                if (svc != null) {
+                    svc.showQuickSettingsOverlay()
+                } else {
+                    context.startActivity(Intent(context, MainActivity::class.java).apply {
+                        putExtra("open_settings", true)
+                        putExtra("tab", 1)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                }
             }
             VoiceCommandProcessor.Action.OpenHistory -> {
                 val svc = DictationAccessibilityService.instance
@@ -764,7 +778,7 @@ object DictationController {
             is VoiceCommandProcessor.Action.SpeakAndNotify -> {
                 _statusMessage.value = action.message
                 TtsHelper.speak(action.message)
-                TtsHelper.playClick()
+                TtsHelper.playDone()
             }
         }
     }
@@ -860,6 +874,7 @@ object DictationController {
                             _state.value = DictationUiState.IDLE
                             _statusMessage.value = errMsg
                             TtsHelper.speak(errMsg)
+                            TtsHelper.playError()
                             showRetryOrToast(context, "Ошибка TinyASR", errMsg, wavFile, targetModel, null)
                         } else {
                             handleFinalText(
@@ -878,6 +893,7 @@ object DictationController {
                         _state.value = DictationUiState.IDLE
                         _statusMessage.value = errMsg
                         TtsHelper.speak(errMsg)
+                        TtsHelper.playError()
                         showRetryOrToast(context, "Ошибка TinyASR", errMsg, wavFile, targetModel, null)
                     }
                 }
@@ -979,6 +995,7 @@ object DictationController {
                             _state.value = DictationUiState.IDLE
                             _statusMessage.value = errMsg
                             TtsHelper.speak(errMsg)
+                            TtsHelper.playError()
                             showRetryOrToast(context, context.getString(R.string.overlay_error_title), errMsg, wavFile, targetModel, null)
                         }
                     )
@@ -1003,6 +1020,7 @@ object DictationController {
                             _state.value = DictationUiState.IDLE
                             _statusMessage.value = errMsg
                             TtsHelper.speak(errMsg)
+                            TtsHelper.playError()
                             showRetryOrToast(context, context.getString(R.string.overlay_error_title), errMsg, wavFile, targetModel, null)
                         }
                     )
@@ -1145,6 +1163,7 @@ object DictationController {
 
     private fun startStandardSpeechRecognizer(context: Context) {
         TtsHelper.vibrate(80)
+        TtsHelper.playStart()
         TtsHelper.duckBriefly()
         _state.value = DictationUiState.RECORDING
         _statusMessage.value = "Стандартное распознавание Android..."
@@ -1193,6 +1212,7 @@ object DictationController {
                 }
                 _statusMessage.value = msg
                 TtsHelper.speak(msg)
+                TtsHelper.playError()
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}

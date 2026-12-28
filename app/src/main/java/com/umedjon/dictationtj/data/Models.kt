@@ -69,7 +69,7 @@ data class AppSettings(
     val useAi: Boolean = true,
     val recordTranscribe: Boolean = true,
     val dopApi: Boolean = false,
-    val detectHints: Boolean = false,
+    val detectHints: Boolean = true,
     val forceCursorEnd: Boolean = false,
     val autoStopOnSilence: Boolean = false,
     val silenceMs: Int = 2000,

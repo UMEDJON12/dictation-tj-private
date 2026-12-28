@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -23,6 +24,7 @@ class DictateActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        disableTransition(open = true)
         handleTrigger("gesture")
     }
 
@@ -93,14 +95,32 @@ class DictateActivity : Activity() {
     private fun scheduleSafeFinish() {
         if (finishScheduled) return
         finishScheduled = true
-        // Wait one brief frame after startForegroundService() so Android 16 accepts mic FGS eligibility.
-        window.decorView.postDelayed({ finishNoAnim() }, 220L)
+        // Wait briefly after startForegroundService() so Android 16 accepts mic FGS eligibility without visible flicker.
+        window.decorView.postDelayed({ finishNoAnim() }, 40L)
+    }
+
+    private fun disableTransition(open: Boolean) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(
+                if (open) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE,
+                0,
+                0,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     private fun finishNoAnim() {
-        finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            finish()
+        } else {
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     companion object {

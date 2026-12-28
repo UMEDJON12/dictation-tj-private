@@ -2,6 +2,7 @@ package com.umedjon.dictationtj.util
 
 import android.content.Context
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -100,14 +101,50 @@ object TtsHelper {
         }
     }
 
-    fun playClick() {
+    private fun playTone(toneType: Int, durationMs: Int) {
+        if (!::appContext.isInitialized) return
+        val s = PrefsStore.settings.value
+        if (!s.soundEnabled || s.soundVolume < 10) return
+        val vol = s.soundVolume.coerceIn(10, 100)
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, vol)
+            val started = tg.startTone(toneType, durationMs)
+            if (started) {
+                mainHandler.postDelayed({ runCatching { tg.release() } }, (durationMs + 120).toLong())
+            } else {
+                runCatching { tg.release() }
+            }
+        }
+    }
+
+    /** Short clean high tone (~55 ms) when recording starts. */
+    fun playStart() {
+        playTone(ToneGenerator.TONE_PROP_ACK, 55)
+    }
+
+    /** Slightly lower short tone (~55 ms) when recording stops. */
+    fun playStop() {
+        playTone(ToneGenerator.TONE_PROP_BEEP, 55)
+    }
+
+    /** Soft short tick when transcribed text is successfully inserted. */
+    fun playDone() {
         if (!::appContext.isInitialized) return
         val s = PrefsStore.settings.value
         if (!s.soundEnabled || s.soundVolume < 10) return
         runCatching {
             val am = appContext.getSystemService(AudioManager::class.java) ?: return
-            am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, s.soundVolume / 100f)
+            am.playSoundEffect(AudioManager.FX_KEYPRESS_RETURN, s.soundVolume / 100f)
         }
+    }
+
+    /** Short low tone (~110 ms) on error or empty response. */
+    fun playError() {
+        playTone(ToneGenerator.TONE_PROP_NACK, 110)
+    }
+
+    fun playClick() {
+        playDone()
     }
 
     fun postMain(block: () -> Unit) {

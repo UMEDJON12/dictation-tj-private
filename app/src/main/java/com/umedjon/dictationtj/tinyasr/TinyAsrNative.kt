@@ -52,8 +52,8 @@ object TinyAsrNative {
             }
             val max = caps.maxOrNull() ?: 0
             if (max <= 0) return@runCatching 2
-            val big = caps.count { it * 10 >= max * 9 }
-            big.coerceIn(1, 4)
+            val big = caps.count { it * 100 >= max * 65 }
+            if (caps.size >= 4) big.coerceIn(2, 4) else big.coerceIn(1, 2)
         }.getOrDefault(2)
     }
 }

@@ -2,6 +2,7 @@ package com.umedjon.dictationtj.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.umedjon.dictationtj.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,7 +78,7 @@ object PrefsStore {
             useAi = prefs.getBoolean("use_ai", true),
             recordTranscribe = prefs.getBoolean("record_transcribe", true),
             dopApi = prefs.getBoolean("ch_dopapi", false),
-            detectHints = prefs.getBoolean("ch_hints", false),
+            detectHints = prefs.getBoolean("ch_hints", true),
             forceCursorEnd = prefs.getBoolean("ch_cursor", false),
             autoStopOnSilence = prefs.getBoolean("ch_auto", false),
             silenceMs = prefs.getInt("silence_ms", 2000),
@@ -206,6 +207,222 @@ object PrefsStore {
         val nextKey = keys[nextIdx]
         update { it.copy(apiKey = nextKey) }
         return (nextIdx + 1) to nextKey
+    }
+
+    fun exportSettingsJson(): String = exportSettingsToJson(_settings.value, appVersion = BuildConfig.VERSION_NAME)
+
+    fun importSettingsJson(rawJson: String): Result<Int> {
+        val parsed = parseSettingsFromJson(rawJson, base = AppSettings())
+        return parsed.map { (restored, count) ->
+            update { restored }
+            count
+        }
+    }
+
+    fun exportSettingsToJson(
+        s: AppSettings,
+        appVersion: String = BuildConfig.VERSION_NAME,
+        exportedAt: String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date()),
+    ): String {
+        val settingsObj = JSONObject().apply {
+            put("apiKey", s.apiKey)
+            put("apiKeysList", JSONArray(s.apiKeysList))
+            put("elevenLabsKey", s.elevenLabsKey)
+            put("geminiModel", s.geminiModel)
+            put("transcribeModel", s.transcribeModel)
+            put("textModels", JSONArray(s.textModels))
+            put("transcribeModels", JSONArray(s.transcribeModels))
+            put("hints", JSONArray(s.hints))
+            put("useAi", s.useAi)
+            put("recordTranscribe", s.recordTranscribe)
+            put("dopApi", s.dopApi)
+            put("detectHints", s.detectHints)
+            put("forceCursorEnd", s.forceCursorEnd)
+            put("autoStopOnSilence", s.autoStopOnSilence)
+            put("silenceMs", s.silenceMs)
+            put("silenceThreshold", s.silenceThreshold)
+            put("autoModelSwitch", s.autoModelSwitch)
+            put("enableTranslation", s.enableTranslation)
+            put("selectedLanguage", s.selectedLanguage)
+            put("languagesOrder", JSONArray(s.languagesOrder))
+            put("addEmojis", s.addEmojis)
+            put("emojiMode", s.emojiMode)
+            put("endSymbols", s.endSymbols)
+            put("aiEndSymbols", s.aiEndSymbols)
+            put("chatMode", s.chatMode)
+            put("detailedAnswers", s.detailedAnswers)
+            put("focusMode", s.focusMode)
+            put("soundEnabled", s.soundEnabled)
+            put("vibrationEnabled", s.vibrationEnabled)
+            put("soundVolume", s.soundVolume)
+            put("autoSend", s.autoSend)
+            put("showServerErrors", s.showServerErrors)
+            put("timeoutMs", s.timeoutMs)
+            put("lowerCaseSend", s.lowerCaseSend)
+            put("liveThinkingLevel", s.liveThinkingLevel)
+            put("liveLangMode", s.liveLangMode)
+            put("voiceRecSource", s.voiceRecSource)
+            put("liveAecEnabled", s.liveAecEnabled)
+            put("liveRealtimeInsert", s.liveRealtimeInsert)
+            put("liveMicGainMode", s.liveMicGainMode)
+            put("transcribeSmartMode", s.transcribeSmartMode)
+            put("transcribeCustomVocab", s.transcribeCustomVocab)
+            put("elevenSmartEdit", s.elevenSmartEdit)
+            put("tinyAsrLastLang", s.tinyAsrLastLang)
+            put("lastAudioDir", s.lastAudioDir)
+            put("overlayMode", s.overlayMode)
+            put("overlayPosition", s.overlayPosition)
+            put("overlayCustomPos", s.overlayCustomPos)
+            put("overlayX", s.overlayX)
+            put("overlayY", s.overlayY)
+            put("overlayAutoFocusOnKeyboard", s.overlayAutoFocusOnKeyboard)
+            put("postDictationFocus", s.postDictationFocus)
+            put("imeAutoStart", s.imeAutoStart)
+            put("imeAutoReturn", s.imeAutoReturn)
+            put("volumeKeyShortcut", s.volumeKeyShortcut)
+            put("lastLaunchInfo", s.lastLaunchInfo)
+        }
+        return JSONObject().apply {
+            put("schemaVersion", 1)
+            put("appVersion", appVersion)
+            put("exportedAt", exportedAt)
+            put("settings", settingsObj)
+        }.toString(2)
+    }
+
+    fun parseSettingsFromJson(rawJson: String, base: AppSettings = AppSettings()): Result<Pair<AppSettings, Int>> {
+        if (rawJson.isBlank()) {
+            return Result.failure(IllegalArgumentException("Пустой файл настроек"))
+        }
+        return runCatching {
+            val root = JSONObject(rawJson)
+            if (root.has("schemaVersion")) {
+                val ver = root.optInt("schemaVersion", -1)
+                require(ver >= 1) { "Неподдерживаемая версия формата настроек: $ver" }
+            }
+            val obj = root.optJSONObject("settings") ?: root
+            var count = 0
+            var cur = base
+
+            fun readString(key: String, apply: (String) -> Unit) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.opt(key)
+                    if (v is String) {
+                        apply(v)
+                        count++
+                    }
+                }
+            }
+
+            fun readBool(key: String, apply: (Boolean) -> Unit) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.opt(key)
+                    if (v is Boolean) {
+                        apply(v)
+                        count++
+                    }
+                }
+            }
+
+            fun readInt(key: String, apply: (Int) -> Unit) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.opt(key)
+                    if (v is Number) {
+                        apply(v.toInt())
+                        count++
+                    }
+                }
+            }
+
+            fun readLong(key: String, apply: (Long) -> Unit) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.opt(key)
+                    if (v is Number) {
+                        apply(v.toLong())
+                        count++
+                    }
+                }
+            }
+
+            fun readStringList(key: String, allowEmpty: Boolean, apply: (List<String>) -> Unit) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val arr = obj.optJSONArray(key) ?: return
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.opt(i)
+                            if (item is String) {
+                                val trimmed = item.trim()
+                                if (trimmed.isNotEmpty()) add(trimmed)
+                            }
+                        }
+                    }
+                    if (allowEmpty || list.isNotEmpty()) {
+                        apply(list)
+                        count++
+                    }
+                }
+            }
+
+            readString("apiKey") { cur = cur.copy(apiKey = it.trim()) }
+            readStringList("apiKeysList", allowEmpty = true) { cur = cur.copy(apiKeysList = it) }
+            readString("elevenLabsKey") { cur = cur.copy(elevenLabsKey = it.trim()) }
+            readString("geminiModel") { if (it.isNotBlank()) cur = cur.copy(geminiModel = it.trim()) }
+            readString("transcribeModel") { if (it.isNotBlank()) cur = cur.copy(transcribeModel = it.trim()) }
+            readStringList("textModels", allowEmpty = false) { cur = cur.copy(textModels = it) }
+            readStringList("transcribeModels", allowEmpty = false) { cur = cur.copy(transcribeModels = it) }
+            readStringList("hints", allowEmpty = false) { cur = cur.copy(hints = it) }
+            readBool("useAi") { cur = cur.copy(useAi = it) }
+            readBool("recordTranscribe") { cur = cur.copy(recordTranscribe = it) }
+            readBool("dopApi") { cur = cur.copy(dopApi = it) }
+            readBool("detectHints") { cur = cur.copy(detectHints = it) }
+            readBool("forceCursorEnd") { cur = cur.copy(forceCursorEnd = it) }
+            readBool("autoStopOnSilence") { cur = cur.copy(autoStopOnSilence = it) }
+            readInt("silenceMs") { cur = cur.copy(silenceMs = it.coerceIn(500, 10000)) }
+            readInt("silenceThreshold") { cur = cur.copy(silenceThreshold = it.coerceIn(100, 32000)) }
+            readBool("autoModelSwitch") { cur = cur.copy(autoModelSwitch = it) }
+            readBool("enableTranslation") { cur = cur.copy(enableTranslation = it) }
+            readString("selectedLanguage") { if (it.isNotBlank()) cur = cur.copy(selectedLanguage = it.trim()) }
+            readStringList("languagesOrder", allowEmpty = false) { cur = cur.copy(languagesOrder = it) }
+            readBool("addEmojis") { cur = cur.copy(addEmojis = it) }
+            readString("emojiMode") { if (it.isNotBlank()) cur = cur.copy(emojiMode = it) }
+            readString("endSymbols") { cur = cur.copy(endSymbols = it) }
+            readString("aiEndSymbols") { cur = cur.copy(aiEndSymbols = it) }
+            readBool("chatMode") { cur = cur.copy(chatMode = it) }
+            readBool("detailedAnswers") { cur = cur.copy(detailedAnswers = it) }
+            readBool("focusMode") { cur = cur.copy(focusMode = it) }
+            readBool("soundEnabled") { cur = cur.copy(soundEnabled = it) }
+            readBool("vibrationEnabled") { cur = cur.copy(vibrationEnabled = it) }
+            readInt("soundVolume") { cur = cur.copy(soundVolume = it.coerceIn(0, 100)) }
+            readBool("autoSend") { cur = cur.copy(autoSend = it) }
+            readBool("showServerErrors") { cur = cur.copy(showServerErrors = it) }
+            readLong("timeoutMs") { cur = cur.copy(timeoutMs = it.coerceIn(5000L, 90000L)) }
+            readBool("lowerCaseSend") { cur = cur.copy(lowerCaseSend = it) }
+            readString("liveThinkingLevel") { if (it.isNotBlank()) cur = cur.copy(liveThinkingLevel = it) }
+            readString("liveLangMode") { if (it.isNotBlank()) cur = cur.copy(liveLangMode = it) }
+            readBool("voiceRecSource") { cur = cur.copy(voiceRecSource = it) }
+            readBool("liveAecEnabled") { cur = cur.copy(liveAecEnabled = it) }
+            readBool("liveRealtimeInsert") { cur = cur.copy(liveRealtimeInsert = it) }
+            readString("liveMicGainMode") { if (it.isNotBlank()) cur = cur.copy(liveMicGainMode = it) }
+            readBool("transcribeSmartMode") { cur = cur.copy(transcribeSmartMode = it) }
+            readString("transcribeCustomVocab") { cur = cur.copy(transcribeCustomVocab = it) }
+            readBool("elevenSmartEdit") { cur = cur.copy(elevenSmartEdit = it) }
+            readString("tinyAsrLastLang") { if (it.isNotBlank()) cur = cur.copy(tinyAsrLastLang = it) }
+            readString("lastAudioDir") { cur = cur.copy(lastAudioDir = it) }
+            readString("overlayMode") { if (it.isNotBlank()) cur = cur.copy(overlayMode = it) }
+            readString("overlayPosition") { if (it.isNotBlank()) cur = cur.copy(overlayPosition = it) }
+            readBool("overlayCustomPos") { cur = cur.copy(overlayCustomPos = it) }
+            readInt("overlayX") { cur = cur.copy(overlayX = it) }
+            readInt("overlayY") { cur = cur.copy(overlayY = it) }
+            readBool("overlayAutoFocusOnKeyboard") { cur = cur.copy(overlayAutoFocusOnKeyboard = it) }
+            readString("postDictationFocus") { if (it.isNotBlank()) cur = cur.copy(postDictationFocus = it) }
+            readBool("imeAutoStart") { cur = cur.copy(imeAutoStart = it) }
+            readBool("imeAutoReturn") { cur = cur.copy(imeAutoReturn = it) }
+            readBool("volumeKeyShortcut") { cur = cur.copy(volumeKeyShortcut = it) }
+            readString("lastLaunchInfo") { cur = cur.copy(lastLaunchInfo = it) }
+
+            require(count > 0) { "В файле не найдено настроек Диктовки TJ" }
+            cur to count
+        }
     }
 
     fun resetAll() {

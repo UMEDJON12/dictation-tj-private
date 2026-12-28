@@ -60,4 +60,20 @@
     <string name="overlay_error_title">Ошибка диктовки</string>
     <string name="overlay_empty_title">Нет текста в ответе</string>
     <string name="overlay_balance_title">Баланс ElevenLabs</string>
+    <string name="overlay_quick_settings_title">Быстрые настройки</string>
+    <string name="overlay_qs_model">Модель: %1$s</string>
+    <string name="overlay_qs_lang">Язык Live: %1$s</string>
+    <string name="overlay_qs_smart">SMART: %1$s</string>
+    <string name="overlay_qs_transcript_edit">transcript_edit: %1$s</string>
+    <string name="overlay_qs_auto_send">Автоотправка: %1$s</string>
+    <string name="overlay_toggle_on">Вкл</string>
+    <string name="overlay_toggle_off">Выкл</string>
+    <string name="overlay_full_settings">Полные настройки</string>
+    <string name="backup_section_title">Резервная копия настроек</string>
+    <string name="backup_save_button">Сохранить настройки в файл</string>
+    <string name="backup_restore_button">Восстановить настройки из файла</string>
+    <string name="backup_saved">Настройки сохранены</string>
+    <string name="backup_restored">Настройки восстановлены (%1$d)</string>
+    <string name="backup_save_error">Не удалось сохранить настройки: %1$s</string>
+    <string name="backup_restore_error">Не удалось восстановить настройки: %1$s</string>
 </resources>

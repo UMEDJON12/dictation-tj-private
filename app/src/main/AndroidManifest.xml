@@ -42,7 +42,8 @@
             android:exported="true"
             android:finishOnTaskLaunch="true"
             android:label="@string/app_name"
-            android:launchMode="singleTask"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
             android:stateNotNeeded="true"
             android:taskAffinity="com.umedjon.dictationtj.dictate"
             android:theme="@style/Theme.DictationTJ.Transparent">
@@ -64,7 +65,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name_settings"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask"
+            android:taskAffinity="com.umedjon.dictationtj.settings">
             <intent-filter>
                 <action android:name="com.umedjon.dictationtj.action.OPEN_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />

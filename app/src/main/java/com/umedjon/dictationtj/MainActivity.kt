@@ -83,6 +83,9 @@ import com.umedjon.dictationtj.updates.PublicUpdateFiles
 import com.umedjon.dictationtj.util.AudioUtils
 import com.umedjon.dictationtj.util.TtsHelper
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val selectedTab = mutableIntStateOf(0)
@@ -98,6 +101,46 @@ class MainActivity : ComponentActivity() {
 
     private val audioPickerLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) DictationController.transcribePickedAudio(this, uri)
+    }
+
+    private val exportSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val json = PrefsStore.exportSettingsJson()
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("Output stream is null")
+        }.onSuccess {
+            val msg = getString(R.string.backup_saved)
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg)
+        }.onFailure { err ->
+            val msg = getString(R.string.backup_save_error, err.message ?: err::class.java.simpleName)
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg, long = true)
+        }
+    }
+
+    private val importSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("Input stream is null")
+            PrefsStore.importSettingsJson(raw).getOrThrow()
+        }.onSuccess { count ->
+            val msg = getString(R.string.backup_restored, count)
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg)
+        }.onFailure { err ->
+            val msg = getString(R.string.backup_restore_error, err.message ?: err::class.java.simpleName)
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg, long = true)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,6 +189,13 @@ class MainActivity : ComponentActivity() {
                     onTabChange = { selectedTab.intValue = it },
                     onStartOrStop = { requestMicAndToggle() },
                     onPickAudio = { audioPickerLauncher.launch("audio/*") },
+                    onExportSettings = {
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                        exportSettingsLauncher.launch("dictation_tj_backup_$stamp.json")
+                    },
+                    onImportSettings = {
+                        importSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
                     showCommands = showCommands.value,
                     onDismissCommands = {
                         showCommands.value = false
@@ -206,6 +256,8 @@ private fun DictationMainScreen(
     onTabChange: (Int) -> Unit,
     onStartOrStop: () -> Unit,
     onPickAudio: () -> Unit,
+    onExportSettings: () -> Unit,
+    onImportSettings: () -> Unit,
     showCommands: Boolean,
     onDismissCommands: () -> Unit,
     onShowCommands: () -> Unit,
@@ -230,7 +282,7 @@ private fun DictationMainScreen(
             }
             when (tab) {
                 0 -> HomeTab(onStartOrStop, onPickAudio, onShowCommands, onOpenSettings = { onTabChange(1) })
-                1 -> SettingsTab(onShowCommands)
+                1 -> SettingsTab(onShowCommands, onExportSettings, onImportSettings)
                 2 -> HistoryTab()
                 3 -> DiagnosticsTab()
                 else -> UpdatesTab()
@@ -439,7 +491,11 @@ private fun HomeTab(
 }
 
 @Composable
-private fun SettingsTab(onShowCommands: () -> Unit) {
+private fun SettingsTab(
+    onShowCommands: () -> Unit,
+    onExportSettings: () -> Unit,
+    onImportSettings: () -> Unit,
+) {
     val context = LocalContext.current
     val s by PrefsStore.settings.collectAsState()
     val tinyState by TinyAsrModels.state.collectAsState()
@@ -716,6 +772,20 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
         }
         CheckRow("Автовозврат к Gboard после вставки", s.imeAutoReturn) { v ->
             PrefsStore.update { it.copy(imeAutoReturn = v) }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider()
+        Text(
+            stringResource(R.string.backup_section_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        OutlinedButton(onClick = onExportSettings, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.backup_save_button))
+        }
+        OutlinedButton(onClick = onImportSettings, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.backup_restore_button))
         }
 
         Spacer(Modifier.height(6.dp))

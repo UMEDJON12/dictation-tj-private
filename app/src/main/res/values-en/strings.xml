@@ -60,4 +60,20 @@
     <string name="overlay_error_title">Dictation error</string>
     <string name="overlay_empty_title">No text in response</string>
     <string name="overlay_balance_title">ElevenLabs balance</string>
+    <string name="overlay_quick_settings_title">Quick settings</string>
+    <string name="overlay_qs_model">Model: %1$s</string>
+    <string name="overlay_qs_lang">Live language: %1$s</string>
+    <string name="overlay_qs_smart">SMART: %1$s</string>
+    <string name="overlay_qs_transcript_edit">transcript_edit: %1$s</string>
+    <string name="overlay_qs_auto_send">Auto-send: %1$s</string>
+    <string name="overlay_toggle_on">On</string>
+    <string name="overlay_toggle_off">Off</string>
+    <string name="overlay_full_settings">Full settings</string>
+    <string name="backup_section_title">Settings backup</string>
+    <string name="backup_save_button">Save settings to file</string>
+    <string name="backup_restore_button">Restore settings from file</string>
+    <string name="backup_saved">Settings saved</string>
+    <string name="backup_restored">Settings restored (%1$d)</string>
+    <string name="backup_save_error">Failed to save settings: %1$s</string>
+    <string name="backup_restore_error">Failed to restore settings: %1$s</string>
 </resources>

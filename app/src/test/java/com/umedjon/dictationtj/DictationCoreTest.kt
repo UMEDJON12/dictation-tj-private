@@ -1,8 +1,10 @@
 package com.umedjon.dictationtj
 
 import com.umedjon.dictationtj.commands.VoiceCommandProcessor
+import com.umedjon.dictationtj.data.AppSettings
 import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.EngineKind
+import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.network.ElevenLabsClient
 import com.umedjon.dictationtj.network.GeminiClient
 import com.umedjon.dictationtj.service.DictationController
@@ -129,5 +131,59 @@ class DictationCoreTest {
         val ruEn = TinyAsrModels.SPECS.first { it.plainName == "en-ru-uk.tzf" }
         assertEquals("tinyasr/tg.tzf.gzip", tg.bundledAsset)
         assertEquals("tinyasr/en-ru-uk.tzf.gzip", ruEn.bundledAsset)
+    }
+
+    @Test
+    fun detectHintsDefaultsToTrue() {
+        assertTrue(AppSettings().detectHints)
+    }
+
+    @Test
+    fun settingsBackupJsonRoundTripPreservesAllKeyFields() {
+        val original = AppSettings(
+            apiKey = "gem-key-primary",
+            apiKeysList = listOf("gem-key-primary", "gem-key-backup"),
+            elevenLabsKey = "sk_test_123456",
+            geminiModel = "gemini-2.5-flash",
+            transcribeModel = "scribe_v3_live",
+            hints = listOf("Сообщение", "Моя особая подсказка"),
+            detectHints = false,
+            transcribeCustomVocab = "Хуҷанд, Душанбе, Jieshuo",
+            overlayAutoFocusOnKeyboard = true,
+            postDictationFocus = "button",
+            autoSend = true,
+            soundVolume = 60,
+            timeoutMs = 30_000L,
+            liveLangMode = "TG_RU_EN",
+            transcribeSmartMode = false,
+            elevenSmartEdit = false,
+        )
+        val json = PrefsStore.exportSettingsToJson(original, appVersion = "1.0.9", exportedAt = "2026-12-29T00:00:00+0500")
+        val res = PrefsStore.parseSettingsFromJson(json, base = AppSettings())
+        assertTrue(res.isSuccess)
+        val (restored, count) = res.getOrThrow()
+        assertTrue(count >= 40)
+        assertEquals(original.apiKey, restored.apiKey)
+        assertEquals(original.apiKeysList, restored.apiKeysList)
+        assertEquals(original.elevenLabsKey, restored.elevenLabsKey)
+        assertEquals(original.hints, restored.hints)
+        assertEquals(original.detectHints, restored.detectHints)
+        assertEquals(original.transcribeCustomVocab, restored.transcribeCustomVocab)
+        assertEquals(original.overlayAutoFocusOnKeyboard, restored.overlayAutoFocusOnKeyboard)
+        assertEquals(original.postDictationFocus, restored.postDictationFocus)
+        assertEquals(original.autoSend, restored.autoSend)
+        assertEquals(original.soundVolume, restored.soundVolume)
+        assertEquals(original.timeoutMs, restored.timeoutMs)
+        assertEquals(original.liveLangMode, restored.liveLangMode)
+        assertEquals(original.transcribeSmartMode, restored.transcribeSmartMode)
+        assertEquals(original.elevenSmartEdit, restored.elevenSmartEdit)
+    }
+
+    @Test
+    fun settingsBackupRejectsInvalidOrEmptyJson() {
+        assertTrue(PrefsStore.parseSettingsFromJson("").isFailure)
+        assertTrue(PrefsStore.parseSettingsFromJson("{not valid json").isFailure)
+        assertTrue(PrefsStore.parseSettingsFromJson("""{"unrelated": 123}""").isFailure)
+        assertTrue(PrefsStore.parseSettingsFromJson("""{"schemaVersion": 0, "settings": {"apiKey": "x"}}""").isFailure)
     }
 }
