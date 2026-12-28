@@ -48,7 +48,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("gz", "onnx", "bin", "tpar")
+        noCompress += listOf("gzip", "gz", "onnx", "bin", "tpar")
     }
 
     packaging {

@@ -92,12 +92,12 @@ with ZipFile(apk) as archive:
         "assets/tinyasr/silero_vad.onnx",
         "assets/tinyasr/tinylid.bin",
         "assets/tinyasr/tinypar.tpar",
-        "assets/tinyasr/tg.tzf.gz",
-        "assets/tinyasr/en-ru-uk.tzf.gz",
+        "assets/tinyasr/tg.tzf.gzip",
+        "assets/tinyasr/en-ru-uk.tzf.gzip",
     ):
         assert a in names, f"Missing {a}"
-    assert archive.getinfo("assets/tinyasr/tg.tzf.gz").file_size >= 30_000_000, "tg.tzf.gz truncated"
-    assert archive.getinfo("assets/tinyasr/en-ru-uk.tzf.gz").file_size >= 30_000_000, "en-ru-uk.tzf.gz truncated"
+    assert archive.getinfo("assets/tinyasr/tg.tzf.gzip").file_size >= 30_000_000, "tg.tzf.gzip truncated"
+    assert archive.getinfo("assets/tinyasr/en-ru-uk.tzf.gzip").file_size >= 30_000_000, "en-ru-uk.tzf.gzip truncated"
 
 notes = json.loads(Path("changelog.json").read_text(encoding="utf-8"))
 for lang in ("ru", "tg", "en"):

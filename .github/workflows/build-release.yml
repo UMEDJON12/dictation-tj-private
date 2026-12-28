@@ -105,8 +105,8 @@ jobs:
           for f in silero_vad.onnx tinylid.bin tinypar.tpar; do
             curl -fL --retry 3 --retry-delay 2 "$BASE/$f.gz" | gunzip -c > "app/src/main/assets/tinyasr/$f"
           done
-          for f in tg.tzf.gz en-ru-uk.tzf.gz; do
-            curl -fL --retry 3 --retry-delay 2 -o "app/src/main/assets/tinyasr/$f" "$BASE/$f"
+          for f in tg.tzf en-ru-uk.tzf; do
+            curl -fL --retry 3 --retry-delay 2 -o "app/src/main/assets/tinyasr/$f.gzip" "$BASE/$f.gz"
           done
           check_min() {
             local file="$1" min="$2"
@@ -121,8 +121,8 @@ jobs:
           check_min app/src/main/assets/tinyasr/silero_vad.onnx 1500000
           check_min app/src/main/assets/tinyasr/tinylid.bin 3000000
           check_min app/src/main/assets/tinyasr/tinypar.tpar 500000
-          check_min app/src/main/assets/tinyasr/tg.tzf.gz 30000000
-          check_min app/src/main/assets/tinyasr/en-ru-uk.tzf.gz 30000000
+          check_min app/src/main/assets/tinyasr/tg.tzf.gzip 30000000
+          check_min app/src/main/assets/tinyasr/en-ru-uk.tzf.gzip 30000000
           ls -lh app/src/main/assets/tinyasr/
       - name: Unit tests
         run: ./gradlew --build-cache testDebugUnitTest
@@ -149,6 +149,9 @@ jobs:
           APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           "$APKANALYZER" manifest print "$APK" > "$RUNNER_TEMP/manifest.xml"
           "$APKANALYZER" dex packages --defined-only "$APK" > "$RUNNER_TEMP/dex-packages.txt"
+          echo "=== TinyASR assets in APK ==="
+          unzip -l "$APK" | grep tinyasr || true
+          echo "============================="
           python3 .github/scripts/release.py "$APK" "$RUNNER_TEMP/info" "$RUNNER_TEMP/cert" "$VERSION" "$RUNNER_TEMP/resources.txt" "$RUNNER_TEMP/dex-packages.txt"
       - name: Archive source and signing identity in verified private repository
         if: inputs.publish_private_release

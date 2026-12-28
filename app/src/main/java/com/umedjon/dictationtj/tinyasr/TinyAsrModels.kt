@@ -66,14 +66,14 @@ object TinyAsrModels {
             url = HF_BASE + "tg.tzf.gz",
             label = "Таджикский (tg)",
             minBytes = 30_000_000L,
-            bundledAsset = "tinyasr/tg.tzf.gz",
+            bundledAsset = "tinyasr/tg.tzf.gzip",
         ),
         TinyAsrModelSpec(
             plainName = "en-ru-uk.tzf",
             url = HF_BASE + "en-ru-uk.tzf.gz",
             label = "Русский / Английский (en-ru-uk)",
             minBytes = 30_000_000L,
-            bundledAsset = "tinyasr/en-ru-uk.tzf.gz",
+            bundledAsset = "tinyasr/en-ru-uk.tzf.gzip",
         ),
     )
 
@@ -126,7 +126,7 @@ object TinyAsrModels {
                 val part = File(modelsDir(), "${spec.plainName}.part")
                 if (part.exists()) part.delete()
                 appContext.assets.open(asset).use { raw ->
-                    val input = if (asset.endsWith(".gz", ignoreCase = true)) {
+                    val input = if (asset.endsWith(".gz", ignoreCase = true) || asset.endsWith(".gzip", ignoreCase = true)) {
                         GZIPInputStream(raw, 65_536)
                     } else {
                         raw

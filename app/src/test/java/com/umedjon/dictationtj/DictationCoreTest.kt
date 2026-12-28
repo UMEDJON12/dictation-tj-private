@@ -99,7 +99,7 @@ class DictationCoreTest {
         }
         val tg = TinyAsrModels.SPECS.first { it.plainName == "tg.tzf" }
         val ruEn = TinyAsrModels.SPECS.first { it.plainName == "en-ru-uk.tzf" }
-        assertEquals("tinyasr/tg.tzf.gz", tg.bundledAsset)
-        assertEquals("tinyasr/en-ru-uk.tzf.gz", ruEn.bundledAsset)
+        assertEquals("tinyasr/tg.tzf.gzip", tg.bundledAsset)
+        assertEquals("tinyasr/en-ru-uk.tzf.gzip", ruEn.bundledAsset)
     }
 }
