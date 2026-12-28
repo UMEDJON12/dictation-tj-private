@@ -38,4 +38,13 @@
     <string name="overlay_btn_idle">● Диктовка</string>
     <string name="overlay_btn_recording">■ Стоп</string>
     <string name="overlay_btn_processing">…</string>
+    <string name="overlay_state_idle">Готово к записи</string>
+    <string name="overlay_state_recording">Запись идёт</string>
+    <string name="overlay_state_processing">Обработка</string>
+    <string name="pref_overlay_auto_focus">Переводить фокус на кнопку диктовки при открытии клавиатуры</string>
+    <string name="pref_post_dictation_focus">Фокус после завершения диктовки</string>
+    <string name="pref_post_focus_input">В поле ввода</string>
+    <string name="pref_post_focus_button">На кнопке диктовки</string>
+    <string name="tinyasr_bundled_ready">Встроено в приложение (готово офлайн)</string>
+    <string name="tinyasr_preparing">Подготовка офлайн-моделей...</string>
 </resources>

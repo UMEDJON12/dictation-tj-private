@@ -74,7 +74,7 @@ object DictationController {
         return when (Defaults.engineOf(s.transcribeModel)) {
             EngineKind.TINYASR -> {
                 val missing = TinyAsrModels.missingForModel(s.transcribeModel)
-                if (missing.isNotEmpty()) {
+                if (missing.isNotEmpty() && !TinyAsrModels.canAutoExtractMissing(s.transcribeModel)) {
                     val names = missing.joinToString(", ") { it.label }
                     "Пакеты TinyASR не скачаны: $names. Откройте настройки и нажмите «Скачать пакеты TinyASR»." to 0
                 } else null
@@ -163,6 +163,24 @@ object DictationController {
             EngineKind.TINYASR -> {
                 tinyExecutor.execute {
                     runCatching {
+                        if (TinyAsrModels.missingForModel(s.transcribeModel).isNotEmpty()) {
+                            TtsHelper.postMain {
+                                _statusMessage.value = "Подготовка офлайн-моделей..."
+                            }
+                            kotlinx.coroutines.runBlocking {
+                                TinyAsrModels.ensureBundledExtracted()
+                            }
+                            val stillMissing = TinyAsrModels.missingForModel(s.transcribeModel)
+                            if (stillMissing.isNotEmpty()) {
+                                val names = stillMissing.joinToString(", ") { it.label }
+                                error("Пакеты TinyASR не готовы: $names")
+                            }
+                            TtsHelper.postMain {
+                                if (_state.value == DictationUiState.RECORDING) {
+                                    _statusMessage.value = "Запись (${s.transcribeModel})..."
+                                }
+                            }
+                        }
                         TinyAsrEngine.startSession(s.transcribeModel, s.liveLangMode, s.tinyAsrLastLang)
                     }.onFailure { err ->
                         TtsHelper.postMain {
@@ -421,6 +439,9 @@ object DictationController {
             inserted = svc.commitFinal(finalText, replaceAll = replaceAll)
             if (!inserted) copyToClipboard(svc, finalText)
             if (s.autoSend && inserted) svc.clickSendButton()
+            if (inserted) {
+                svc.applyPostDictationFocus(s.postDictationFocus, delayMs = if (s.autoSend) 220L else 120L)
+            }
         }
         if (!inserted && svc == null) {
             copyToClipboard(context, finalText)
@@ -579,6 +600,9 @@ object DictationController {
         when (engine) {
             EngineKind.TINYASR -> tinyExecutor.execute {
                 runCatching {
+                    if (TinyAsrModels.missingForModel(s.transcribeModel).isNotEmpty()) {
+                        kotlinx.coroutines.runBlocking { TinyAsrModels.ensureBundledExtracted() }
+                    }
                     val pcm = AudioUtils.pcm16BytesToFloat(AudioUtils.readWavPcm16(file))
                     val res = TinyAsrEngine.transcribeAudio(s.transcribeModel, s.liveLangMode, pcm)
                     saveTinyDiagnostics(s.transcribeModel, res, MicStats(), res.finishMs)
@@ -622,6 +646,10 @@ object DictationController {
             runCatching {
                 when (engine) {
                     EngineKind.TINYASR -> {
+                        if (TinyAsrModels.missingForModel(s.transcribeModel).isNotEmpty()) {
+                            TtsHelper.postMain { _statusMessage.value = "Подготовка офлайн-моделей..." }
+                            TinyAsrModels.ensureBundledExtracted()
+                        }
                         val missing = TinyAsrModels.missingForModel(s.transcribeModel)
                         if (missing.isNotEmpty()) error("Пакеты TinyASR не скачаны")
                         val floats = AudioUtils.decodeUriToMono16kFloat(context, uri)

@@ -38,4 +38,13 @@
     <string name="overlay_btn_idle">● Dictate</string>
     <string name="overlay_btn_recording">■ Stop</string>
     <string name="overlay_btn_processing">…</string>
+    <string name="overlay_state_idle">Ready to record</string>
+    <string name="overlay_state_recording">Recording</string>
+    <string name="overlay_state_processing">Processing</string>
+    <string name="pref_overlay_auto_focus">Move focus to dictation button when keyboard opens</string>
+    <string name="pref_post_dictation_focus">Focus after dictation finishes</string>
+    <string name="pref_post_focus_input">Input field</string>
+    <string name="pref_post_focus_button">Dictation button</string>
+    <string name="tinyasr_bundled_ready">Built into the app (ready offline)</string>
+    <string name="tinyasr_preparing">Preparing offline models...</string>
 </resources>

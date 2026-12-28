@@ -26,10 +26,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.view.ViewCompat
 import com.umedjon.dictationtj.DictateActivity
 import com.umedjon.dictationtj.MainActivity
 import com.umedjon.dictationtj.NotificationChannels
 import com.umedjon.dictationtj.R
+import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.PrefsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +57,9 @@ class DictationAccessibilityService : AccessibilityService() {
     private var overlayButton: Button? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayVisible = false
+    private var lastImeVisible = false
     private val delayedOverlayRefresh = Runnable { refreshOverlayVisibility() }
+    private val autoFocusOverlayRunnable = Runnable { focusOverlayButtonNow() }
     private var a11yBtnCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
 
     private var volDownHandled = false
@@ -119,6 +123,7 @@ class DictationAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(volLongPressRunnable)
         mainHandler.removeCallbacks(delayedOverlayRefresh)
+        mainHandler.removeCallbacks(autoFocusOverlayRunnable)
         a11yBtnCallback?.let {
             runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(it) }
         }
@@ -174,12 +179,21 @@ class DictationAccessibilityService : AccessibilityService() {
 
     fun refreshOverlayVisibility() {
         mainHandler.post {
-            val mode = PrefsStore.settings.value.overlayMode
+            val s = PrefsStore.settings.value
+            val uiState = DictationController.state.value
             val imeRect = findKeyboardBounds()
-            val shouldShow = when (mode) {
+            val imeNowVisible = imeRect != null
+            val imeJustOpened = imeNowVisible && !lastImeVisible
+            lastImeVisible = imeNowVisible
+
+            if (uiState != DictationUiState.IDLE) {
+                mainHandler.removeCallbacks(autoFocusOverlayRunnable)
+            }
+
+            val shouldShow = when (s.overlayMode) {
                 "off" -> false
                 "always" -> true
-                else -> imeRect != null || DictationController.state.value != DictationUiState.IDLE
+                else -> imeNowVisible || uiState != DictationUiState.IDLE
             }
             if (shouldShow) {
                 if (!overlayVisible) {
@@ -187,8 +201,19 @@ class DictationAccessibilityService : AccessibilityService() {
                 } else {
                     positionOverlay(imeRect)
                 }
-            } else if (overlayVisible) {
-                removeOverlay()
+                if (imeJustOpened &&
+                    overlayVisible &&
+                    s.overlayAutoFocusOnKeyboard &&
+                    uiState == DictationUiState.IDLE
+                ) {
+                    mainHandler.removeCallbacks(autoFocusOverlayRunnable)
+                    mainHandler.postDelayed(autoFocusOverlayRunnable, 180L)
+                }
+            } else {
+                mainHandler.removeCallbacks(autoFocusOverlayRunnable)
+                if (overlayVisible) {
+                    removeOverlay()
+                }
             }
         }
     }
@@ -252,8 +277,9 @@ class DictationAccessibilityService : AccessibilityService() {
         val wm = windowManager ?: return
         if (overlayButton != null) return
 
-        val width = dp(132)
-        val height = dp(48)
+        val minSize = dp(48)
+        val width = dp(132).coerceAtLeast(minSize)
+        val height = dp(48).coerceAtLeast(minSize)
         val (ix, iy) = computeOverlayXY(imeRect, width, height)
         val lp = WindowManager.LayoutParams(
             width,
@@ -269,12 +295,19 @@ class DictationAccessibilityService : AccessibilityService() {
 
         val btn = Button(this).apply {
             isAllCaps = false
+            minimumWidth = minSize
+            minimumHeight = minSize
+            minWidth = minSize
+            minHeight = minSize
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setPadding(dp(12), dp(4), dp(12), dp(4))
             elevation = dp(8).toFloat()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            setOnClickListener { triggerFromAccessibility("overlay_button") }
+            setOnClickListener {
+                mainHandler.removeCallbacks(autoFocusOverlayRunnable)
+                triggerFromAccessibility("overlay_button")
+            }
             setOnLongClickListener {
                 runCatching {
                     startActivity(Intent(this@DictationAccessibilityService, MainActivity::class.java).apply {
@@ -362,14 +395,51 @@ class DictationAccessibilityService : AccessibilityService() {
             DictationUiState.PROCESSING -> getString(R.string.overlay_processing_desc)
             DictationUiState.IDLE -> getString(R.string.overlay_start_desc)
         }
+        ViewCompat.setStateDescription(
+            btn,
+            when (state) {
+                DictationUiState.RECORDING -> getString(R.string.overlay_state_recording)
+                DictationUiState.PROCESSING -> getString(R.string.overlay_state_processing)
+                DictationUiState.IDLE -> getString(R.string.overlay_state_idle)
+            }
+        )
     }
 
     private fun removeOverlay() {
+        mainHandler.removeCallbacks(autoFocusOverlayRunnable)
         val btn = overlayButton ?: return
         runCatching { windowManager?.removeView(btn) }
         overlayButton = null
         overlayParams = null
         overlayVisible = false
+    }
+
+    fun applyPostDictationFocus(mode: String, delayMs: Long = 120L) {
+        mainHandler.removeCallbacks(autoFocusOverlayRunnable)
+        mainHandler.postDelayed({
+            if (mode == "button") {
+                focusOverlayButtonNow()
+            } else {
+                focusInputNodeNow()
+            }
+        }, delayMs)
+    }
+
+    private fun focusOverlayButtonNow() {
+        val btn = overlayButton ?: return
+        if (!overlayVisible || !btn.isAttachedToWindow) return
+        runCatching {
+            btn.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            btn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+    }
+
+    private fun focusInputNodeNow() {
+        val node = findEditableNode() ?: return
+        runCatching {
+            if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        }
     }
 
     fun announce(text: String): Boolean {
@@ -443,8 +513,8 @@ class DictationAccessibilityService : AccessibilityService() {
     private fun isShowingHint(node: AccessibilityNodeInfo): Boolean {
         val s = PrefsStore.settings.value
         if (!s.detectHints) return false
-        val txt = node.text?.toString()?.trim().orEmpty()
-        return s.hints.any { it.trim() == txt }
+        val txt = node.text?.toString().orEmpty()
+        return Defaults.isHintText(txt, s.hints)
     }
 
     fun getCurrentFieldText(): String? {

@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -71,6 +72,7 @@ import com.umedjon.dictationtj.data.LiveThinkingLevel
 import com.umedjon.dictationtj.data.MicGainMode
 import com.umedjon.dictationtj.data.OverlayMode
 import com.umedjon.dictationtj.data.OverlayPosition
+import com.umedjon.dictationtj.data.PostDictationFocus
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.service.DictationAccessibilityService
 import com.umedjon.dictationtj.service.DictationController
@@ -314,13 +316,16 @@ private fun HomeTab(
         if (Defaults.isTinyAsr(settings.transcribeModel) && !tinyState.allReady) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Пакеты TinyASR не полностью скачаны")
-                    Button(onClick = { TinyAsrModels.downloadMissing() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tinyState.statusText.ifBlank { stringResource(R.string.tinyasr_preparing) })
+                    Button(
+                        onClick = { TinyAsrModels.downloadMissing() },
+                        enabled = !tinyState.downloading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text("Скачать пакеты TinyASR")
                     }
                     if (tinyState.downloading) {
                         LinearProgressIndicator(progress = { tinyState.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text(tinyState.statusText)
                     }
                 }
             }
@@ -496,6 +501,9 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("TinyASR офлайн (Rust ARM64)", fontWeight = FontWeight.SemiBold)
+                    if (tinyState.allReady) {
+                        Text(stringResource(R.string.tinyasr_bundled_ready), style = MaterialTheme.typography.bodyMedium)
+                    }
                     Text(tinyState.statusText, style = MaterialTheme.typography.bodySmall)
                     if (tinyState.downloading) {
                         LinearProgressIndicator(progress = { tinyState.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
@@ -505,12 +513,12 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
                             onClick = { TinyAsrModels.downloadMissing() },
                             enabled = !tinyState.downloading,
                             modifier = Modifier.weight(1f),
-                        ) { Text("Скачать пакеты") }
+                        ) { Text("Скачать / обновить") }
                         OutlinedButton(
                             onClick = { TinyAsrModels.deleteDownloadedLanguages() },
                             enabled = !tinyState.downloading,
                             modifier = Modifier.weight(1f),
-                        ) { Text("Удалить языки") }
+                        ) { Text("Удалить кэш") }
                     }
                 }
             }
@@ -648,6 +656,21 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Сбросить позицию кнопки над клавиатурой") }
         }
+        CheckRow(
+            stringResource(R.string.pref_overlay_auto_focus),
+            s.overlayAutoFocusOnKeyboard,
+        ) { v ->
+            PrefsStore.update { it.copy(overlayAutoFocusOnKeyboard = v) }
+        }
+        val postFocusOptions = listOf(
+            stringResource(R.string.pref_post_focus_input) to PostDictationFocus.INPUT.value,
+            stringResource(R.string.pref_post_focus_button) to PostDictationFocus.BUTTON.value,
+        )
+        ChoiceRow(
+            label = stringResource(R.string.pref_post_dictation_focus),
+            current = postFocusOptions.find { it.second == s.postDictationFocus }?.first ?: postFocusOptions.first().first,
+            options = postFocusOptions,
+        ) { v -> PrefsStore.update { it.copy(postDictationFocus = v) } }
         CheckRow("Запуск диктовки удержанием кнопки «Громкость−»", s.volumeKeyShortcut) { v ->
             PrefsStore.update { it.copy(volumeKeyShortcut = v) }
         }

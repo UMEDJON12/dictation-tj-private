@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -64,17 +66,22 @@ object TinyAsrModels {
             url = HF_BASE + "tg.tzf.gz",
             label = "Таджикский (tg)",
             minBytes = 30_000_000L,
+            bundledAsset = "tinyasr/tg.tzf.gz",
         ),
         TinyAsrModelSpec(
             plainName = "en-ru-uk.tzf",
             url = HF_BASE + "en-ru-uk.tzf.gz",
             label = "Русский / Английский (en-ru-uk)",
             minBytes = 30_000_000L,
+            bundledAsset = "tinyasr/en-ru-uk.tzf.gz",
         ),
     )
 
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val extractMutex = Mutex()
+    @Volatile
+    private var extractionFailed = false
     private val client = OkHttpClient.Builder()
         .followRedirects(true)
         .followSslRedirects(true)
@@ -88,35 +95,72 @@ object TinyAsrModels {
     fun init(context: Context) {
         appContext = context.applicationContext
         scope.launch {
-            extractBundledAssets()
-            refreshStatus()
+            ensureBundledExtracted()
         }
     }
 
     fun modelsDir(): File = File(appContext.filesDir, "tinyasr_models").apply { mkdirs() }
     fun fileOf(plainName: String): File = File(modelsDir(), plainName)
 
-    private fun extractBundledAssets() {
-        for (spec in SPECS) {
+    suspend fun ensureBundledExtracted() = extractMutex.withLock {
+        val missingBundled = SPECS.filter { it.bundledAsset != null && !isReady(it.plainName) }
+        if (missingBundled.isEmpty()) {
+            extractionFailed = false
+            refreshStatus()
+            return@withLock
+        }
+        _state.value = _state.value.copy(
+            statusText = "Подготовка офлайн-моделей...",
+            progressPercent = 0,
+        )
+        var anyFailed = false
+        for ((idx, spec) in missingBundled.withIndex()) {
             val asset = spec.bundledAsset ?: continue
             val out = fileOf(spec.plainName)
             if (out.exists() && out.length() >= spec.minBytes) continue
-            runCatching {
+            _state.value = _state.value.copy(
+                statusText = "Подготовка офлайн-моделей... (${idx + 1}/${missingBundled.size}: ${spec.label})",
+                progressPercent = (idx * 100) / missingBundled.size,
+            )
+            val ok = runCatching {
                 val part = File(modelsDir(), "${spec.plainName}.part")
+                if (part.exists()) part.delete()
                 appContext.assets.open(asset).use { raw ->
-                    FileOutputStream(part).use { fos ->
-                        raw.copyTo(fos, 65_536)
-                        fos.flush()
+                    val input = if (asset.endsWith(".gz", ignoreCase = true)) {
+                        GZIPInputStream(raw, 65_536)
+                    } else {
+                        raw
+                    }
+                    input.use { src ->
+                        FileOutputStream(part).use { fos ->
+                            src.copyTo(fos, 65_536)
+                            fos.flush()
+                        }
                     }
                 }
                 if (part.length() >= spec.minBytes) {
                     if (out.exists()) out.delete()
-                    part.renameTo(out)
+                    if (!part.renameTo(out)) {
+                        part.delete()
+                        false
+                    } else {
+                        true
+                    }
                 } else {
                     part.delete()
+                    false
                 }
-            }
+            }.getOrDefault(false)
+            if (!ok) anyFailed = true
         }
+        extractionFailed = anyFailed
+        refreshStatus()
+    }
+
+    fun canAutoExtractMissing(modelName: String): Boolean {
+        val missing = missingForModel(modelName)
+        if (missing.isEmpty()) return false
+        return !extractionFailed && missing.all { it.bundledAsset != null }
     }
 
     fun isReady(plainName: String): Boolean {
@@ -156,7 +200,7 @@ object TinyAsrModels {
         }
         val allOk = ready == SPECS.size
         lines.add(
-            if (allOk) "Все ${SPECS.size} файлов готовы (${formatMb(bytes)}). 100% офлайн."
+            if (allOk) "Встроено в приложение (готово офлайн) — ${SPECS.size} файлов (${formatMb(bytes)})."
             else "Скачано $ready из ${SPECS.size} (${formatMb(bytes)})."
         )
         _state.value = TinyAsrDownloadState(
@@ -176,7 +220,7 @@ object TinyAsrModels {
             return
         }
         scope.launch {
-            extractBundledAssets()
+            ensureBundledExtracted()
             val missing = SPECS.filter { !isReady(it.plainName) }
             if (missing.isEmpty()) {
                 refreshStatus()

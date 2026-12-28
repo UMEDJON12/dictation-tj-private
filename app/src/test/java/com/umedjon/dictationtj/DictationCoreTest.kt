@@ -4,6 +4,7 @@ import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.EngineKind
 import com.umedjon.dictationtj.network.ElevenLabsClient
 import com.umedjon.dictationtj.network.GeminiClient
+import com.umedjon.dictationtj.tinyasr.TinyAsrModels
 import com.umedjon.dictationtj.util.AudioUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,5 +55,51 @@ class DictationCoreTest {
         assertEquals("tg" to listOf("ru"), ElevenLabsClient.langParams("TG_RU"))
         assertEquals("" to emptyList<String>(), ElevenLabsClient.langParams("AUTO"))
         assertEquals("1 234 567", AudioUtils.formatIntSpaces(1_234_567L))
+    }
+
+    @Test
+    fun geminiLiveEndWaitMsMatchesRules() {
+        assertEquals(450L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = true, timeoutMs = 15_000L))
+        assertEquals(450L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = true, timeoutMs = 15_000L))
+        assertEquals(10_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 5_000L))
+        assertEquals(15_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 15_000L))
+        assertEquals(25_000L, GeminiClient.computeLiveEndWaitMs("gemini-3.5-transcribe-live", hasFinal = false, timeoutMs = 60_000L))
+        assertEquals(6_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 5_000L))
+        assertEquals(15_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 30_000L))
+    }
+
+    @Test
+    fun expandedHintsAndCaseInsensitiveMatching() {
+        assertTrue(Defaults.HINTS.contains("Сообщение"))
+        assertTrue(Defaults.HINTS.contains("Спросить Gemini"))
+        assertTrue(Defaults.HINTS.contains("Паём нависед"))
+        assertTrue(Defaults.HINTS.contains("Ask Gemini"))
+        assertTrue(Defaults.HINTS.contains("Ответить..."))
+        assertTrue(Defaults.isHintText("  ответить…  ", Defaults.HINTS))
+        assertTrue(Defaults.isHintText("ОТВЕТИТЬ...", Defaults.HINTS))
+        assertTrue(Defaults.isHintText("сообщение", Defaults.HINTS))
+        assertTrue(Defaults.isHintText("ask gemini", Defaults.HINTS))
+        assertTrue(Defaults.isHintText("паём", Defaults.HINTS))
+        assertFalse(Defaults.isHintText("Привет, как дела?", Defaults.HINTS))
+        assertFalse(Defaults.isHintText("   ", Defaults.HINTS))
+
+        val custom = listOf("Сообщение", "Моя подсказка")
+        val merged = Defaults.mergeMissingHints(custom)
+        assertEquals(1, merged.count { it.equals("Сообщение", ignoreCase = true) })
+        assertTrue(merged.contains("Моя подсказка"))
+        assertTrue(merged.contains("Паём нависед"))
+        assertTrue(merged.contains("Search"))
+    }
+
+    @Test
+    fun allTinyAsrModelsHaveBundledAssets() {
+        assertEquals(5, TinyAsrModels.SPECS.size)
+        for (spec in TinyAsrModels.SPECS) {
+            assertFalse("Missing bundledAsset for ${spec.plainName}", spec.bundledAsset.isNullOrBlank())
+        }
+        val tg = TinyAsrModels.SPECS.first { it.plainName == "tg.tzf" }
+        val ruEn = TinyAsrModels.SPECS.first { it.plainName == "en-ru-uk.tzf" }
+        assertEquals("tinyasr/tg.tzf.gz", tg.bundledAsset)
+        assertEquals("tinyasr/en-ru-uk.tzf.gz", ruEn.bundledAsset)
     }
 }

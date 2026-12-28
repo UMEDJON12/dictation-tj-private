@@ -51,7 +51,17 @@ object PrefsStore {
     private fun loadSettings(): AppSettings {
         val textModels = splitPipe(prefs.getString("model_list", null), Defaults.TEXT_MODELS)
         val transModels = splitPipe(prefs.getString("model_list2", null), Defaults.TRANSCRIBE_MODELS)
-        val hints = splitPipe(prefs.getString("hint_list", null), Defaults.HINTS)
+        val rawHints = splitPipe(prefs.getString("hint_list", null), Defaults.HINTS)
+        val hints = if (!prefs.getBoolean("hints_migrated_v2", false)) {
+            val merged = Defaults.mergeMissingHints(rawHints)
+            prefs.edit()
+                .putString("hint_list", merged.joinToString("|"))
+                .putBoolean("hints_migrated_v2", true)
+                .apply()
+            merged
+        } else {
+            rawHints
+        }
         val langs = splitPipe(prefs.getString("languages_order", null), Defaults.LANGUAGES)
         val keys = prefs.getString("api_keys_list", "").orEmpty()
             .lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -106,6 +116,8 @@ object PrefsStore {
             overlayCustomPos = prefs.getBoolean("overlay_custom_pos", false),
             overlayX = prefs.getInt("overlay_x", 24),
             overlayY = prefs.getInt("overlay_y", 260),
+            overlayAutoFocusOnKeyboard = prefs.getBoolean("overlay_auto_focus_on_keyboard", false),
+            postDictationFocus = prefs.getString("post_dictation_focus", "input").orEmpty().ifBlank { "input" },
             imeAutoStart = prefs.getBoolean("ime_auto_start", true),
             imeAutoReturn = prefs.getBoolean("ime_auto_return", false),
             volumeKeyShortcut = prefs.getBoolean("volume_key_shortcut", false),
@@ -167,6 +179,8 @@ object PrefsStore {
             .putBoolean("overlay_custom_pos", next.overlayCustomPos)
             .putInt("overlay_x", next.overlayX)
             .putInt("overlay_y", next.overlayY)
+            .putBoolean("overlay_auto_focus_on_keyboard", next.overlayAutoFocusOnKeyboard)
+            .putString("post_dictation_focus", next.postDictationFocus)
             .putBoolean("ime_auto_start", next.imeAutoStart)
             .putBoolean("ime_auto_return", next.imeAutoReturn)
             .putBoolean("volume_key_shortcut", next.volumeKeyShortcut)

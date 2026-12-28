@@ -38,4 +38,13 @@
     <string name="overlay_btn_idle">● Диктовка</string>
     <string name="overlay_btn_recording">■ Исто</string>
     <string name="overlay_btn_processing">…</string>
+    <string name="overlay_state_idle">Омода ба сабт</string>
+    <string name="overlay_state_recording">Сабт меравад</string>
+    <string name="overlay_state_processing">Коркард</string>
+    <string name="pref_overlay_auto_focus">Ҳангоми кушодани клавиатура фокусро ба тугмаи диктовка гузарондан</string>
+    <string name="pref_post_dictation_focus">Фокус пас аз анҷоми диктовка</string>
+    <string name="pref_post_focus_input">Дар майдони воридкунӣ</string>
+    <string name="pref_post_focus_button">Дар тугмаи диктовка</string>
+    <string name="tinyasr_bundled_ready">Дар барнома ҷойгир аст (офлайн омода)</string>
+    <string name="tinyasr_preparing">Омодасозии моделҳои офлайн...</string>
 </resources>

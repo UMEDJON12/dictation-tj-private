@@ -88,8 +88,16 @@ with ZipFile(apk) as archive:
     assert not any(n.endswith((".p12", ".jks", ".session", ".env")) for n in names)
     assert not any("Full-Source-PRIVATE" in n for n in names)
     assert "lib/arm64-v8a/libtinyasr_jni.so" in names, "Missing libtinyasr_jni.so!"
-    for a in ("assets/tinyasr/silero_vad.onnx", "assets/tinyasr/tinylid.bin", "assets/tinyasr/tinypar.tpar"):
+    for a in (
+        "assets/tinyasr/silero_vad.onnx",
+        "assets/tinyasr/tinylid.bin",
+        "assets/tinyasr/tinypar.tpar",
+        "assets/tinyasr/tg.tzf.gz",
+        "assets/tinyasr/en-ru-uk.tzf.gz",
+    ):
         assert a in names, f"Missing {a}"
+    assert archive.getinfo("assets/tinyasr/tg.tzf.gz").file_size >= 30_000_000, "tg.tzf.gz truncated"
+    assert archive.getinfo("assets/tinyasr/en-ru-uk.tzf.gz").file_size >= 30_000_000, "en-ru-uk.tzf.gz truncated"
 
 notes = json.loads(Path("changelog.json").read_text(encoding="utf-8"))
 for lang in ("ru", "tg", "en"):

@@ -35,6 +35,11 @@ enum class OverlayPosition(val value: String, val label: String) {
     TOP_LEFT("top_left", "Над клавиатурой слева"),
 }
 
+enum class PostDictationFocus(val value: String, val label: String) {
+    INPUT("input", "В поле ввода"),
+    BUTTON("button", "На кнопке диктовки"),
+}
+
 enum class EngineKind {
     TINYASR,
     GEMINI_LIVE,
@@ -103,6 +108,8 @@ data class AppSettings(
     val overlayCustomPos: Boolean = false,
     val overlayX: Int = 24,
     val overlayY: Int = 260,
+    val overlayAutoFocusOnKeyboard: Boolean = false,
+    val postDictationFocus: String = "input",
     val imeAutoStart: Boolean = true,
     val imeAutoReturn: Boolean = false,
     val volumeKeyShortcut: Boolean = false,
@@ -143,7 +150,38 @@ object Defaults {
         "gemini-3.8-live-extended-thinking",
     )
 
-    val HINTS = listOf("Сообщение", "Комментарий")
+    val HINTS = listOf(
+        // RU
+        "Сообщение",
+        "Комментарий",
+        "Что дальше?",
+        "Опишите задачу",
+        "Спросить Gemini",
+        "Спросить ChatGPT",
+        "Написать сообщение",
+        "Введите сообщение",
+        "Добавьте комментарий",
+        "Задайте вопрос",
+        "Напишите что-нибудь",
+        "Поиск",
+        "Поиск в Google",
+        "Текстовое сообщение",
+        "Ответить",
+        "Ответить...",
+        // TG
+        "Паём",
+        "Шарҳ",
+        "Ҷустуҷӯ",
+        "Паём нависед",
+        // EN
+        "Message",
+        "Comment",
+        "Ask Gemini",
+        "Ask anything",
+        "Type a message",
+        "Write a comment",
+        "Search",
+    )
     val EMOJI_MODES = listOf("Обычные", "Без цензуры")
     val SILENCE_MS_OPTIONS = listOf(500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000)
     val NOISE_THRESHOLD_OPTIONS = (500..12000 step 500).toList()
@@ -208,6 +246,27 @@ object Defaults {
     const val ELEVENLABS_EDIT_PROMPT =
         "Remove filler sounds (uh, um, э-э, а-а, мм) and accidental word repetitions, fix punctuation and capitalization. " +
             "Strictly preserve original languages and scripts (keep Tajik in Cyrillic, Russian in Cyrillic, English in Latin). Do not translate or summarize."
+
+    fun normalizeHint(s: String): String =
+        s.trim().trimEnd { it.isWhitespace() || it == '…' || it == '.' }.lowercase()
+
+    fun isHintText(text: String, hints: List<String>): Boolean {
+        val norm = normalizeHint(text)
+        if (norm.isEmpty()) return false
+        return hints.any { normalizeHint(it) == norm }
+    }
+
+    fun mergeMissingHints(existing: List<String>): List<String> {
+        val result = existing.toMutableList()
+        val seen = existing.map { it.trim().lowercase() }.toMutableSet()
+        for (hint in HINTS) {
+            val key = hint.trim().lowercase()
+            if (key.isNotEmpty() && seen.add(key)) {
+                result.add(hint)
+            }
+        }
+        return result
+    }
 
     fun isTinyAsr(model: String): Boolean = model.trim().lowercase().contains("tinyasr")
 

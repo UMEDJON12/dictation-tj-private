@@ -56,6 +56,16 @@ object GeminiClient {
         return GeminiLiveConfig("AUDIO", lvl, "v1beta", note)
     }
 
+    fun computeLiveEndWaitMs(model: String, hasFinal: Boolean, timeoutMs: Long): Long {
+        if (hasFinal) return 450L
+        val m = model.trim().lowercase()
+        return if (m.contains("transcribe")) {
+            timeoutMs.coerceIn(10_000L, 25_000L)
+        } else {
+            timeoutMs.coerceIn(6_000L, 15_000L)
+        }
+    }
+
     fun transcribeAudioBatch(file: File, settings: AppSettings): Result<String> = runCatching {
         val key = settings.apiKey.trim()
         require(key.isNotEmpty()) { "Нет сохранённого API-ключа Gemini" }
@@ -75,7 +85,7 @@ object GeminiClient {
         val url: String
         val body: JSONObject
         if (useInteractions) {
-            url = "https://generativelanguage.googleapis.com/v1beta/interactions?key=$key"
+            url = "https://generativelanguage.googleapis.com/v1beta/interactions"
             body = JSONObject()
                 .put("model", settings.transcribeModel)
                 .put(
@@ -85,7 +95,7 @@ object GeminiClient {
                         .put(JSONObject().put("type", "audio").put("data", b64).put("mime_type", mime))
                 )
         } else {
-            url = "https://generativelanguage.googleapis.com/v1beta/models/${settings.transcribeModel}:generateContent?key=$key"
+            url = "https://generativelanguage.googleapis.com/v1beta/models/${settings.transcribeModel}:generateContent"
             body = JSONObject().put(
                 "contents",
                 JSONArray().put(
@@ -100,6 +110,7 @@ object GeminiClient {
         }
         val req = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", key)
             .post(body.toString().toRequestBody(HttpShared.JSON_MEDIA))
             .build()
         val call = HttpShared.client.newBuilder().callTimeout(settings.timeoutMs.coerceAtLeast(15_000L), TimeUnit.MILLISECONDS).build()
@@ -162,7 +173,7 @@ object GeminiClient {
 
         for (attempt in 0 until maxAttempts) {
             val curModel = models[idx]
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$curModel:generateContent?key=$key"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$curModel:generateContent"
             val payload = JSONObject()
                 .put(
                     "contents",
@@ -189,7 +200,7 @@ object GeminiClient {
                 )
             val req = Request.Builder()
                 .url(url)
-                .header("X-Goog-Api-Key", key)
+                .header("x-goog-api-key", key)
                 .post(payload.toString().toRequestBody(HttpShared.JSON_MEDIA))
                 .build()
             val call = HttpShared.client.newBuilder().callTimeout(settings.timeoutMs.coerceAtLeast(10_000L), TimeUnit.MILLISECONDS).build()
@@ -221,10 +232,13 @@ class GeminiLiveClient(
     private val onInterim: (finalText: String, interimText: String) -> Unit,
     private val onDone: (finalText: String, diag: String, err: String) -> Unit,
 ) {
+    @Volatile
     private var ws: WebSocket? = null
     private var cfg: GeminiLiveConfig = GeminiClient.resolveLiveConfig(settings.transcribeModel, settings.liveThinkingLevel)
+    @Volatile
     private var setupDone = false
     private val pending = mutableListOf<String>()
+    private var chunksSent = 0
     private val finalSb = StringBuilder()
     private var lastInterim = ""
     private var longestInterim = ""
@@ -239,15 +253,21 @@ class GeminiLiveClient(
     private var closed = false
     private var modalityRetried = false
     private var endRequestedAt = 0L
+    @Volatile
+    private var finishDeadlineAt = 0L
     private var finishedReported = false
     private var lastErr = ""
     private val timerHandler = Handler(Looper.getMainLooper())
     private val finishRunnable = Runnable { finishOnce() }
 
     private fun scheduleFinish(delayMs: Long) {
+        finishDeadlineAt = System.currentTimeMillis() + delayMs
         timerHandler.removeCallbacks(finishRunnable)
         timerHandler.postDelayed(finishRunnable, delayMs)
     }
+
+    private fun isAudioChunk(msg: String): Boolean =
+        msg.startsWith("""{"realtimeInput":{"audio":""")
 
     fun start() {
         connect(cfg.modality)
@@ -257,8 +277,11 @@ class GeminiLiveClient(
         val model = settings.transcribeModel.trim().lowercase()
         val key = settings.apiKey.trim()
         val langCodes = LiveLangMode.entries.find { it.value == settings.liveLangMode }?.codes.orEmpty()
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent?key=$key"
-        val req = Request.Builder().url(url).build()
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent"
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", key)
+            .build()
         ws = HttpShared.client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val genCfg = JSONObject().put("responseModalities", JSONArray().put(modality))
@@ -289,7 +312,7 @@ class GeminiLiveClient(
                     }
                     setup.put("inputAudioTranscription", iat)
                 }
-                setupSent = JSONObject().put("setup", setup).toString()
+                setupSent = JSONObject().put("setup", setup).toString().replace("\\/", "/")
                 webSocket.send(setupSent)
             }
 
@@ -310,6 +333,7 @@ class GeminiLiveClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (code == 1007 && reason.contains("modalit", ignoreCase = true) && !modalityRetried) {
                     modalityRetried = true
+                    synchronized(pending) { setupDone = false }
                     connect("AUDIO")
                     return
                 }
@@ -330,6 +354,7 @@ class GeminiLiveClient(
             val errTxt = err.toString()
             if (errTxt.contains("modalit", ignoreCase = true) && !modalityRetried) {
                 modalityRetried = true
+                synchronized(pending) { setupDone = false }
                 runCatching { webSocket.close(1000, "retry") }
                 connect("AUDIO")
                 return
@@ -339,11 +364,14 @@ class GeminiLiveClient(
             return
         }
         if (resp.has("setupComplete")) {
-            setupDone = true
-            webSocket.send("""{"realtimeInput":{"activityStart":{}}}""")
             synchronized(pending) {
-                for (msg in pending) webSocket.send(msg)
+                webSocket.send("""{"realtimeInput":{"activityStart":{}}}""")
+                for (msg in pending) {
+                    webSocket.send(msg)
+                    if (isAudioChunk(msg)) chunksSent++
+                }
                 pending.clear()
+                setupDone = true
             }
             return
         }
@@ -364,6 +392,14 @@ class GeminiLiveClient(
                 lastInterim = inter
                 if (inter.length >= longestInterim.length) longestInterim = inter
                 onInterim(finalSb.toString(), inter)
+                if (endRequestedAt > 0L) {
+                    val now = System.currentTimeMillis()
+                    val capMs = settings.timeoutMs.coerceIn(10_000L, 25_000L)
+                    val remainingToCap = capMs - (now - endRequestedAt)
+                    if (remainingToCap > 0L && (finishDeadlineAt - now) < 3000L) {
+                        scheduleFinish(minOf(3000L, remainingToCap))
+                    }
+                }
             }
             sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { txt ->
                 inputChunks++
@@ -383,33 +419,30 @@ class GeminiLiveClient(
 
     fun sendPcm16(pcm: ByteArray) {
         val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
-        val msg = JSONObject().put(
-            "realtimeInput",
-            JSONObject().put("audio", JSONObject().put("data", b64).put("mimeType", "audio/pcm;rate=16000"))
-        ).toString()
+        val msg = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}"""
         sendOrQueue(msg)
     }
 
     fun endStream() {
         endRequestedAt = System.currentTimeMillis()
         sendOrQueue("""{"realtimeInput":{"activityEnd":{}}}""")
-        val model = settings.transcribeModel.trim().lowercase()
-        // gemini-transcribe-live-1 often omits turnComplete after activityEnd:
-        // finish immediately after a short tail window instead of hanging until ping timeout!
-        val waitMs = when {
-            finalSb.isNotEmpty() -> 450L
-            model.contains("transcribe") -> 3000L
-            else -> settings.timeoutMs.coerceIn(3000L, 6000L)
-        }
+        val waitMs = GeminiClient.computeLiveEndWaitMs(
+            model = settings.transcribeModel,
+            hasFinal = finalSb.isNotEmpty(),
+            timeoutMs = settings.timeoutMs,
+        )
         scheduleFinish(waitMs)
     }
 
     private fun sendOrQueue(msg: String) {
-        val cur = ws
-        if (setupDone && cur != null) {
-            cur.send(msg)
-        } else {
-            synchronized(pending) { pending.add(msg) }
+        synchronized(pending) {
+            val cur = ws
+            if (setupDone && cur != null) {
+                cur.send(msg)
+                if (isAudioChunk(msg)) chunksSent++
+            } else {
+                pending.add(msg)
+            }
         }
     }
 
@@ -421,8 +454,17 @@ class GeminiLiveClient(
     }
 
     fun checkTimeout() {
-        if (endRequestedAt > 0L && !finishedReported && System.currentTimeMillis() - endRequestedAt >= 3000L) {
-            finishOnce()
+        if (endRequestedAt > 0L && !finishedReported) {
+            val now = System.currentTimeMillis()
+            val waitMs = GeminiClient.computeLiveEndWaitMs(
+                model = settings.transcribeModel,
+                hasFinal = finalSb.isNotEmpty(),
+                timeoutMs = settings.timeoutMs,
+            )
+            val deadline = if (finishDeadlineAt > 0L) finishDeadlineAt else endRequestedAt + waitMs
+            if (now >= deadline) {
+                finishOnce()
+            }
         }
     }
 
@@ -430,6 +472,7 @@ class GeminiLiveClient(
         if (finishedReported) return
         finishedReported = true
         timerHandler.removeCallbacks(finishRunnable)
+        val (sentCount, pendingCount) = synchronized(pending) { chunksSent to pending.size }
         var text = finalSb.toString().trim()
         var smartNote = ""
         if (text.isEmpty() && longestInterim.isNotBlank()) {
@@ -444,16 +487,28 @@ class GeminiLiveClient(
             }
         }
         val elapsed = if (endRequestedAt > 0L) (System.currentTimeMillis() - endRequestedAt).coerceAtLeast(0L) else 0L
+        val rawTrim = longestInterim.trim()
+        val finalTrim = text.trim()
         val diag = buildString {
             appendLine("Движок: Gemini Live (нативный OkHttp WebSocket, без WebView)")
             appendLine("Модель: ${settings.transcribeModel}")
             appendLine("Endpoint: ${cfg.apiVersion} | thinkingLevel: ${cfg.thinkingLevel ?: "по умолчанию"}")
             appendLine("Комментарий: ${cfg.note}")
             appendLine("setupComplete: ${if (setupDone) "Да" else "Нет"}")
+            appendLine("Чанков аудио (отправлено / в очереди): $sentCount / $pendingCount")
             appendLine("interactionStatus: ${interactionStatuses.joinToString(", ").ifEmpty { "не приходили" }}")
             appendLine("thoughtsTokenCount: $thoughtsTokens | thought parts: ${if (hasThoughtParts) "Да" else "Нет"}")
             appendLine("Задержка после остановки: $elapsed мс")
             appendLine("Кадров / inputTranscription / interim: $msgCount / $inputChunks / $interimCount")
+            if (rawTrim.isNotEmpty()) {
+                if (rawTrim == finalTrim) {
+                    appendLine("SMART-сравнение: сырой (interim) и финал совпали (${finalTrim.length} симв.)")
+                } else {
+                    appendLine("SMART-сравнение:")
+                    appendLine("  Сырой (interim, ${rawTrim.length} симв.): $rawTrim")
+                    appendLine("  Финал (${finalTrim.length} симв.): $finalTrim")
+                }
+            }
             if (smartNote.isNotEmpty()) appendLine(smartNote)
             appendLine("Ошибка: ${lastErr.ifEmpty { "нет" }}")
             appendLine("Первые кадры: ${firstFrames.joinToString(" || ").ifEmpty { "нет" }}")
