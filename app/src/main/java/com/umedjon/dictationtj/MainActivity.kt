@@ -148,8 +148,7 @@ class MainActivity : ComponentActivity() {
         val act = intent?.action.orEmpty()
         val cats = intent?.categories?.joinToString(",").orEmpty()
         val ref = runCatching { referrer?.host.orEmpty() }.getOrDefault("")
-        val explicitSettings = intent?.getBooleanExtra("open_settings", false) == true ||
-            act == "com.umedjon.dictationtj.action.OPEN_SETTINGS"
+        val explicitSettings = isExplicitSettingsIntent(intent)
         val fromAndroidSettings = ref == "com.android.settings" || ref == "com.miui.securitycenter" || ref == "com.samsung.android.settings"
 
         // Jieshuo often launches a cached ComponentName (.MainActivity) with action=null
@@ -157,7 +156,7 @@ class MainActivity : ComponentActivity() {
         // Redirect anything except explicit settings intents straight to DictateActivity!
         if (!explicitSettings && !fromAndroidSettings) {
             settingsOpened = true
-        com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
+            PrefsStore.saveLaunchInfo(
                 "main_redirect",
                 "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
             )
@@ -167,8 +166,7 @@ class MainActivity : ComponentActivity() {
                 }
             )
             finish()
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
+            disableTransition()
             return
         }
         settingsOpened = true
@@ -231,7 +229,42 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!isExplicitSettingsIntent(intent)) {
+            val act = intent.action.orEmpty()
+            val cats = intent.categories?.joinToString(",").orEmpty()
+            val ref = runCatching { referrer?.host.orEmpty() }.getOrDefault("")
+            PrefsStore.saveLaunchInfo(
+                "main_new_intent_redirect",
+                "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
+            )
+            moveTaskToBack(true)
+            startActivity(
+                Intent(this, DictateActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            disableTransition()
+            return
+        }
         handleIncomingIntent(intent)
+    }
+
+    private fun isExplicitSettingsIntent(intent: Intent?): Boolean =
+        intent != null && isExplicitSettingsIntentFlags(
+            action = intent.action,
+            openSettingsExtra = intent.getBooleanExtra("open_settings", false),
+            hasTabExtra = intent.hasExtra("tab"),
+            showCommandsExtra = intent.getBooleanExtra("show_commands", false),
+            pickAudioExtra = intent.getBooleanExtra("pick_audio", false),
+        )
+
+    private fun disableTransition() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -239,6 +272,22 @@ class MainActivity : ComponentActivity() {
         if (intent.hasExtra("tab")) selectedTab.intValue = intent.getIntExtra("tab", 0).coerceIn(0, 4)
         if (intent.getBooleanExtra("show_commands", false)) showCommands.value = true
         if (intent.getBooleanExtra("pick_audio", false)) audioPickerLauncher.launch("audio/*")
+    }
+
+    companion object {
+        const val ACTION_OPEN_SETTINGS = "com.umedjon.dictationtj.action.OPEN_SETTINGS"
+
+        fun isExplicitSettingsIntentFlags(
+            action: String?,
+            openSettingsExtra: Boolean = false,
+            hasTabExtra: Boolean = false,
+            showCommandsExtra: Boolean = false,
+            pickAudioExtra: Boolean = false,
+        ): Boolean = openSettingsExtra ||
+            action == ACTION_OPEN_SETTINGS ||
+            hasTabExtra ||
+            showCommandsExtra ||
+            pickAudioExtra
     }
 
     private fun requestMicAndToggle() {

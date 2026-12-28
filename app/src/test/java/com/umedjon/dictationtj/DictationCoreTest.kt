@@ -186,4 +186,15 @@ class DictationCoreTest {
         assertTrue(PrefsStore.parseSettingsFromJson("""{"unrelated": 123}""").isFailure)
         assertTrue(PrefsStore.parseSettingsFromJson("""{"schemaVersion": 0, "settings": {"apiKey": "x"}}""").isFailure)
     }
+
+    @Test
+    fun explicitSettingsIntentHelperDetectsOnlySettingsLaunches() {
+        assertFalse(MainActivity.isExplicitSettingsIntentFlags(action = null))
+        assertFalse(MainActivity.isExplicitSettingsIntentFlags(action = "android.intent.action.MAIN"))
+        assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = null, openSettingsExtra = true))
+        assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = MainActivity.ACTION_OPEN_SETTINGS))
+        assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = "android.intent.action.MAIN", hasTabExtra = true))
+        assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = null, showCommandsExtra = true))
+        assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = null, pickAudioExtra = true))
+    }
 }
