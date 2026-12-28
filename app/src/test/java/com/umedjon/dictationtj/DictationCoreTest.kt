@@ -9,6 +9,7 @@ import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.network.ElevenLabsClient
 import com.umedjon.dictationtj.network.GeminiClient
 import com.umedjon.dictationtj.service.DictationController
+import com.umedjon.dictationtj.service.DictationToggleReceiver
 import com.umedjon.dictationtj.tinyasr.TinyAsrEngine
 import com.umedjon.dictationtj.tinyasr.TinyAsrModels
 import com.umedjon.dictationtj.util.AudioUtils
@@ -276,6 +277,14 @@ class DictationCoreTest {
         assertEquals("ru", TinyAsrEngine.mapDetectedLang("ru"))
         assertEquals("en", TinyAsrEngine.mapDetectedLang("en"))
         assertEquals("", TinyAsrEngine.mapDetectedLang(""))
+    }
+
+    @Test
+    fun toggleBroadcastActionMatchesContract() {
+        assertEquals(
+            "com.umedjon.dictationtj.action.TOGGLE_DICTATION",
+            DictationToggleReceiver.ACTION_TOGGLE_DICTATION,
+        )
     }
 
     @Test

@@ -108,6 +108,15 @@
                 android:resource="@xml/dictation_accessibility" />
         </service>
 
+        <!-- Триггер старт/стоп из Jieshuo без открытия Activity и переключения окон -->
+        <receiver
+            android:name=".service.DictationToggleReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.umedjon.dictationtj.action.TOGGLE_DICTATION" />
+            </intent-filter>
+        </receiver>
+
         <!-- Плитка в шторке быстрых настроек -->
         <service
             android:name=".service.DictationTileService"

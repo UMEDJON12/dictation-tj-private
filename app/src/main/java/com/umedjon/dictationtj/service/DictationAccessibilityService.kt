@@ -225,7 +225,7 @@ class DictationAccessibilityService : AccessibilityService() {
             val shouldShow = when (s.overlayMode) {
                 "off" -> false
                 "always" -> true
-                else -> imeNowVisible || uiState != DictationUiState.IDLE
+                else -> imeNowVisible
             }
             if (shouldShow) {
                 if (!overlayVisible) {
