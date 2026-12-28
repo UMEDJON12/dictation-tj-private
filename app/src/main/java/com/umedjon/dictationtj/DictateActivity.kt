@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import com.umedjon.dictationtj.data.PrefsStore
@@ -20,7 +19,6 @@ import com.umedjon.dictationtj.util.TtsHelper
 class DictateActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        disableTransition(open = true)
         handleTrigger("gesture")
     }
 
@@ -87,27 +85,9 @@ class DictateActivity : Activity() {
         finishNoAnim()
     }
 
-    private fun disableTransition(open: Boolean) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            overrideActivityTransition(
-                if (open) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE,
-                0,
-                0,
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
-        }
-    }
-
     private fun finishNoAnim() {
-        if (Build.VERSION.SDK_INT >= 34) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-            finish()
-        } else {
-            finish()
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
-        }
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 }

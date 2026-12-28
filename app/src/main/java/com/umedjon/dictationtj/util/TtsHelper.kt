@@ -44,19 +44,24 @@ object TtsHelper {
         if (delayMs > 0L) mainHandler.postDelayed(run, delayMs) else mainHandler.post(run)
     }
 
-    @Suppress("DEPRECATION")
     private fun announceViaScreenReader(text: String) {
         try {
             val am = appContext.getSystemService(AccessibilityManager::class.java) ?: return
             if (!am.isEnabled) return
-            val ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT).apply {
+            val ev = if (Build.VERSION.SDK_INT >= 30) {
+                AccessibilityEvent(AccessibilityEvent.TYPE_ANNOUNCEMENT)
+            } else {
+                @Suppress("DEPRECATION")
+                AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT)
+            }
+            ev.apply {
                 packageName = appContext.packageName
-                className = "com.umedjon.dictationtj.Dictation"
+                className = DictationAccessibilityService::class.java.name
                 this.text.add(text)
             }
             am.sendAccessibilityEvent(ev)
         } catch (_: Throwable) {
-            runCatching { DictationAccessibilityService.instance?.announce(text) }
+            toast(text, long = true)
         }
     }
 

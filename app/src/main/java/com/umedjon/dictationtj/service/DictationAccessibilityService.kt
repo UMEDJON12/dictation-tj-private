@@ -74,9 +74,6 @@ class DictationAccessibilityService : AccessibilityService() {
     private var overlayButton: Button? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayVisible = false
-    private var announcerView: TextView? = null
-    private var lastAnnouncedText: String = ""
-    private var announceToggle: Boolean = false
     private var modalOverlayView: View? = null
     private var modalBackCallback: Any? = null
     private var modalPlayer: MediaPlayer? = null
@@ -99,7 +96,6 @@ class DictationAccessibilityService : AccessibilityService() {
         instance = this
         _connected.value = true
         windowManager = getSystemService(WindowManager::class.java)
-        ensureAnnouncerView()
         registerAccessibilityButton()
         observeUiState()
         refreshOverlayVisibility()
@@ -145,11 +141,6 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    override fun onUnbind(intent: Intent?): Boolean {
-        removeAnnouncerView()
-        return super.onUnbind(intent)
-    }
-
     override fun onDestroy() {
         mainHandler.removeCallbacks(volLongPressRunnable)
         mainHandler.removeCallbacks(delayedOverlayRefresh)
@@ -162,7 +153,6 @@ class DictationAccessibilityService : AccessibilityService() {
         serviceScope.cancel()
         dismissModalOverlay(restoreInputFocus = false)
         removeOverlay()
-        removeAnnouncerView()
         if (instance === this) instance = null
         _connected.value = false
         super.onDestroy()
@@ -1102,67 +1092,6 @@ class DictationAccessibilityService : AccessibilityService() {
 
             showModalOverlayCard(card, titleView)
         }
-    }
-
-    private fun ensureAnnouncerView(): TextView? {
-        announcerView?.takeIf { it.isAttachedToWindow }?.let { return it }
-        announcerView?.let { old ->
-            announcerView = null
-            runCatching { windowManager?.removeView(old) }
-        }
-        val wm = windowManager ?: return null
-        val v = TextView(this).apply {
-            alpha = 0f
-            text = ""
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
-        }
-        val lp = WindowManager.LayoutParams(
-            1,
-            1,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
-        }
-        return runCatching {
-            wm.addView(v, lp)
-            announcerView = v
-            v
-        }.getOrNull()
-    }
-
-    private fun removeAnnouncerView() {
-        val v = announcerView ?: return
-        announcerView = null
-        runCatching { windowManager?.removeView(v) }
-    }
-
-    fun announce(text: String): Boolean {
-        if (text.isBlank()) return false
-        mainHandler.post {
-            val target = ensureAnnouncerView() ?: overlayButton ?: return@post
-            runCatching {
-                if (target === announcerView) {
-                    val uniqueText = if (text == lastAnnouncedText) {
-                        announceToggle = !announceToggle
-                        if (announceToggle) "$text\u200B" else "$text\u200B\u200B"
-                    } else {
-                        announceToggle = false
-                        text
-                    }
-                    lastAnnouncedText = text
-                    target.text = uniqueText
-                }
-                target.announceForAccessibility(text)
-            }
-        }
-        return true
     }
 
     private fun dp(v: Int): Int = TypedValue.applyDimension(

@@ -811,19 +811,6 @@ private fun SettingsTab(
         CheckRow("Запуск диктовки удержанием кнопки «Громкость−»", s.volumeKeyShortcut) { v ->
             PrefsStore.update { it.copy(volumeKeyShortcut = v) }
         }
-        OutlinedButton(
-            onClick = {
-                val script = """
-                    local Intent = luajava.bindClass("android.content.Intent")
-                    local i = Intent("com.umedjon.dictationtj.action.TOGGLE_DICTATION")
-                    i.setPackage("com.umedjon.dictationtj")
-                    service.sendBroadcast(i)
-                """.trimIndent()
-                DictationController.copyToClipboard(context, script)
-                TtsHelper.speak("Скрипт для Jieshuo скопирован. Назначьте его на жест вместо запуска приложения — окна перестанут открываться")
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Скопировать мини-скрипт для жеста Jieshuo") }
         Text(
             "Необязательно: дополнительная голосовая клавиатура (НЕ заменяет Gboard):",
             style = MaterialTheme.typography.bodySmall,
