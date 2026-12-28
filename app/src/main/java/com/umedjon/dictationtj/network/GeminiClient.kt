@@ -38,6 +38,8 @@ data class GeminiLiveConfig(
 )
 
 object GeminiClient {
+    const val LIVE_FINAL_TAIL_MS = 130L
+
     fun resolveLiveConfig(model: String, requested: String): GeminiLiveConfig {
         val m = model.trim().lowercase()
         val req = requested.uppercase()
@@ -57,7 +59,7 @@ object GeminiClient {
     }
 
     fun computeLiveEndWaitMs(model: String, hasFinal: Boolean, timeoutMs: Long): Long {
-        if (hasFinal) return 450L
+        if (hasFinal) return LIVE_FINAL_TAIL_MS
         val m = model.trim().lowercase()
         return if (m.contains("transcribe")) {
             timeoutMs.coerceIn(10_000L, 25_000L)
@@ -407,7 +409,7 @@ class GeminiLiveClient(
                 onInterim(finalSb.toString(), "")
                 if (endRequestedAt > 0L) {
                     // Final text arrived after stop: wait briefly for any trailing fragment, then finish fast.
-                    scheduleFinish(450L)
+                    scheduleFinish(GeminiClient.LIVE_FINAL_TAIL_MS)
                 }
             }
             if (sc.optBoolean("turnComplete") && endRequestedAt > 0L && (finalSb.isNotEmpty() || longestInterim.isNotEmpty())) {

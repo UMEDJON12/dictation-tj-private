@@ -6,10 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.umedjon.dictationtj.MainActivity
+import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.audio.MicStats
 import com.umedjon.dictationtj.audio.RecorderEngine
 import com.umedjon.dictationtj.commands.VoiceCommandProcessor
@@ -66,7 +69,53 @@ object DictationController {
     private var activeSpeechRecognizer: SpeechRecognizer? = null
     private var lastEndTimeMs = 0L
     private var lastWavFile: File? = null
+    private var lastDurationMs = 0L
     private var lastDraftWritten = ""
+    @Volatile
+    private var tinyStartFailed = false
+    @Volatile
+    private var liveAutoRetryCount = 0
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    fun isTransientServerError(err: String): Boolean {
+        val low = err.lowercase()
+        return low.contains("1011") ||
+            low.contains("high demand") ||
+            low.contains("overloaded") ||
+            low.contains("unavailable") ||
+            low.contains("internal error")
+    }
+
+    fun pickFallbackLiveModel(failedModel: String): String? = when (failedModel.trim().lowercase()) {
+        "gemini-transcribe-live-1" -> "gemini-3.5-transcribe-live"
+        "gemini-3.5-transcribe-live" -> "gemini-4-live"
+        else -> null
+    }
+
+    private fun wavDurationMs(file: File): Long =
+        ((file.length() - 44L).coerceAtLeast(0L) * 1000L) / (AudioUtils.SAMPLE_RATE * 2)
+
+    private fun showRetryOrToast(
+        context: Context,
+        title: String,
+        body: String,
+        wavFile: File?,
+        failedModel: String,
+        altModel: String? = null,
+    ) {
+        val svc = DictationAccessibilityService.instance
+        if (svc != null && wavFile != null && wavFile.exists() && wavFile.length() > 44L) {
+            svc.showRetryOverlay(
+                title = title,
+                body = body,
+                wavFile = wavFile,
+                failedModel = failedModel,
+                altModel = altModel,
+            )
+        } else {
+            TtsHelper.toast(body, long = true)
+        }
+    }
 
     fun launchPreflightError(): Pair<String, Int>? {
         val s = PrefsStore.settings.value
@@ -146,6 +195,9 @@ object DictationController {
         _state.value = DictationUiState.RECORDING
         _statusMessage.value = "Запись (${s.transcribeModel})..."
         lastDraftWritten = ""
+        lastDurationMs = 0L
+        tinyStartFailed = false
+        liveAutoRetryCount = 0
         startMicForeground(context, "Запись речи (${s.transcribeModel})")
         if (s.liveRealtimeInsert || engine == EngineKind.TINYASR) {
             if (DictationImeService.instance?.hasActiveInput() != true) {
@@ -183,11 +235,21 @@ object DictationController {
                         }
                         TinyAsrEngine.startSession(s.transcribeModel, s.liveLangMode, s.tinyAsrLastLang)
                     }.onFailure { err ->
+                        tinyStartFailed = true
+                        val reason = err.message ?: err::class.java.simpleName
+                        val msg = "Ошибка запуска TinyASR: $reason"
+                        PrefsStore.saveDiagnostics(
+                            buildString {
+                                appendLine("Вердикт: ОШИБКА ЗАПУСКА TinyASR")
+                                appendLine("Модель: ${s.transcribeModel}")
+                                appendLine("Причина: $reason")
+                            },
+                            msg,
+                        )
+                        recorder.stop()
                         TtsHelper.postMain {
-                            recorder.stop()
                             stopMicForeground(context)
                             _state.value = DictationUiState.IDLE
-                            val msg = "Ошибка запуска TinyASR: ${err.message}"
                             _statusMessage.value = msg
                             TtsHelper.speak(msg)
                             TtsHelper.toast(msg, long = true)
@@ -238,7 +300,11 @@ object DictationController {
                 }
             },
             onFinished = { allPcm16, durationMs, micStats ->
+                if (engine == EngineKind.TINYASR && tinyStartFailed) {
+                    return@start
+                }
                 lastEndTimeMs = System.currentTimeMillis()
+                lastDurationMs = durationMs
                 val wav = File(PrefsStore.historyDir(), "rec_${System.currentTimeMillis()}.wav")
                 runCatching { AudioUtils.writeWav(wav, allPcm16) }
                 lastWavFile = wav
@@ -256,15 +322,34 @@ object DictationController {
                         val res = TinyAsrEngine.finishSession()
                         val elapsed = (System.currentTimeMillis() - lastEndTimeMs).coerceAtLeast(0L)
                         saveTinyDiagnostics(s.transcribeModel, res, micStats, elapsed)
-                        PrefsStore.addHistory(wav, durationMs, res.text.ifBlank { res.error }, s.transcribeModel)
                         TtsHelper.postMain {
                             if (res.error.isNotEmpty() && res.text.isEmpty()) {
+                                val errMsg = "Ошибка TinyASR: ${res.error}"
                                 _state.value = DictationUiState.IDLE
-                                _statusMessage.value = "Ошибка TinyASR: ${res.error}"
-                                TtsHelper.speak("Ошибка TinyASR: ${res.error}")
+                                _statusMessage.value = errMsg
+                                if (wav.exists() && wav.length() > 44L) {
+                                    PrefsStore.addHistory(wav, durationMs, "[ошибка TinyASR]", s.transcribeModel)
+                                }
+                                TtsHelper.speak(errMsg)
                                 TtsHelper.vibrate(250)
+                                showRetryOrToast(
+                                    context = context,
+                                    title = "Ошибка TinyASR",
+                                    body = errMsg,
+                                    wavFile = wav,
+                                    failedModel = s.transcribeModel,
+                                    altModel = null,
+                                )
                             } else {
-                                handleFinalText(context, res.text)
+                                handleFinalText(
+                                    context = context,
+                                    rawText = res.text,
+                                    skipCommands = false,
+                                    wavFile = wav,
+                                    durationMs = durationMs,
+                                    modelUsed = s.transcribeModel,
+                                    isHistoryReplay = false,
+                                )
                             }
                         }
                     }
@@ -279,17 +364,38 @@ object DictationController {
                         val elapsed = (System.currentTimeMillis() - lastEndTimeMs).coerceAtLeast(0L)
                         res.fold(
                             onSuccess = { text ->
-                                PrefsStore.addHistory(wav, durationMs, text, s.transcribeModel)
                                 saveSimpleDiagnostics("Gemini Batch", s.transcribeModel, micStats, elapsed, text.length, "")
-                                TtsHelper.postMain { handleFinalText(context, text) }
+                                TtsHelper.postMain {
+                                    handleFinalText(
+                                        context = context,
+                                        rawText = text,
+                                        skipCommands = false,
+                                        wavFile = wav,
+                                        durationMs = durationMs,
+                                        modelUsed = s.transcribeModel,
+                                        isHistoryReplay = false,
+                                    )
+                                }
                             },
                             onFailure = { e ->
-                                PrefsStore.addHistory(wav, durationMs, "[ошибка]", s.transcribeModel)
+                                val errMsg = "Ошибка Gemini: ${e.message}"
+                                if (wav.exists() && wav.length() > 44L) {
+                                    PrefsStore.addHistory(wav, durationMs, "[ошибка сервера]", s.transcribeModel)
+                                }
                                 saveSimpleDiagnostics("Gemini Batch", s.transcribeModel, micStats, elapsed, 0, e.message.orEmpty())
                                 TtsHelper.postMain {
                                     _state.value = DictationUiState.IDLE
-                                    _statusMessage.value = "Ошибка Gemini: ${e.message}"
-                                    TtsHelper.speak("Ошибка Gemini: ${e.message}")
+                                    _statusMessage.value = errMsg
+                                    TtsHelper.speak(errMsg)
+                                    TtsHelper.vibrate(250)
+                                    showRetryOrToast(
+                                        context = context,
+                                        title = context.getString(R.string.overlay_error_title),
+                                        body = errMsg,
+                                        wavFile = wav,
+                                        failedModel = s.transcribeModel,
+                                        altModel = null,
+                                    )
                                 }
                             }
                         )
@@ -299,17 +405,38 @@ object DictationController {
                         val elapsed = (System.currentTimeMillis() - lastEndTimeMs).coerceAtLeast(0L)
                         res.fold(
                             onSuccess = { text ->
-                                PrefsStore.addHistory(wav, durationMs, text, s.transcribeModel)
                                 saveSimpleDiagnostics("ElevenLabs Batch", s.transcribeModel, micStats, elapsed, text.length, "")
-                                TtsHelper.postMain { handleFinalText(context, text) }
+                                TtsHelper.postMain {
+                                    handleFinalText(
+                                        context = context,
+                                        rawText = text,
+                                        skipCommands = false,
+                                        wavFile = wav,
+                                        durationMs = durationMs,
+                                        modelUsed = s.transcribeModel,
+                                        isHistoryReplay = false,
+                                    )
+                                }
                             },
                             onFailure = { e ->
-                                PrefsStore.addHistory(wav, durationMs, "[ошибка]", s.transcribeModel)
+                                val errMsg = "Ошибка ElevenLabs: ${e.message}"
+                                if (wav.exists() && wav.length() > 44L) {
+                                    PrefsStore.addHistory(wav, durationMs, "[ошибка сервера]", s.transcribeModel)
+                                }
                                 saveSimpleDiagnostics("ElevenLabs Batch", s.transcribeModel, micStats, elapsed, 0, e.message.orEmpty())
                                 TtsHelper.postMain {
                                     _state.value = DictationUiState.IDLE
-                                    _statusMessage.value = "Ошибка ElevenLabs: ${e.message}"
-                                    TtsHelper.speak("Ошибка ElevenLabs: ${e.message}")
+                                    _statusMessage.value = errMsg
+                                    TtsHelper.speak(errMsg)
+                                    TtsHelper.vibrate(250)
+                                    showRetryOrToast(
+                                        context = context,
+                                        title = context.getString(R.string.overlay_error_title),
+                                        body = errMsg,
+                                        wavFile = wav,
+                                        failedModel = s.transcribeModel,
+                                        altModel = null,
+                                    )
                                 }
                             }
                         )
@@ -360,34 +487,106 @@ object DictationController {
         }
     }
 
-    private fun finishCloudResult(context: Context, text: String, diag: String, err: String) {
+    private fun finishCloudResult(
+        context: Context,
+        text: String,
+        diag: String,
+        err: String,
+        modelOverride: String? = null,
+        diagSuffix: String = "",
+        wavFile: File? = lastWavFile,
+        isHistoryReplay: Boolean = false,
+    ) {
         activeGeminiLive = null
         activeElevenLive = null
         val s = PrefsStore.settings.value
-        val fullDiag = diag + "\n" + formatMicDiag(recorder.stats)
-        PrefsStore.saveDiagnostics(fullDiag, if (err.isEmpty()) "Готово (${text.length} симв.)" else "Ошибка: $err")
-        lastWavFile?.let { wav ->
-            val dur = ((wav.length() - 44).coerceAtLeast(0L) * 1000L) / (AudioUtils.SAMPLE_RATE * 2)
-            PrefsStore.addHistory(wav, dur, text.ifBlank { "[ошибка]" }, s.transcribeModel)
-        }
+        val modelUsed = modelOverride?.takeIf { it.isNotBlank() } ?: s.transcribeModel
+        val fullDiag = (if (diagSuffix.isNotEmpty()) "Попытка:$diagSuffix\n" else "") + diag + "\n" + formatMicDiag(recorder.stats)
+        PrefsStore.saveDiagnostics(fullDiag, if (err.isEmpty()) "Готово (${text.length} симв.)$diagSuffix" else "Ошибка$diagSuffix: $err")
+
         if (err.isNotEmpty() && text.isEmpty()) {
+            val validWav = wavFile?.takeIf { it.exists() && it.length() > 44L }
+            val transient = isTransientServerError(err)
+            if (transient && validWav != null && liveAutoRetryCount < 1) {
+                liveAutoRetryCount++
+                _state.value = DictationUiState.PROCESSING
+                _statusMessage.value = "Повтор после перегрузки сервера..."
+                mainHandler.postDelayed({
+                    sendWavToCloudModel(
+                        context = context,
+                        wavFile = validWav,
+                        targetModel = modelUsed,
+                        diagSuffix = " [автоповтор 1011]",
+                        isHistoryReplay = isHistoryReplay,
+                    )
+                }, 350L)
+                return
+            }
+
+            liveAutoRetryCount = 0
+            if (!isHistoryReplay && validWav != null) {
+                val dur = if (lastDurationMs > 0L) lastDurationMs else wavDurationMs(validWav)
+                PrefsStore.addHistory(validWav, dur, "[ошибка сервера]", modelUsed)
+            }
+            val msg = "Ошибка: $err"
             _state.value = DictationUiState.IDLE
-            _statusMessage.value = "Ошибка: $err"
-            TtsHelper.speak("Ошибка: $err")
+            _statusMessage.value = msg
+            TtsHelper.speak(msg)
             TtsHelper.vibrate(250)
+            showRetryOrToast(
+                context = context,
+                title = context.getString(R.string.overlay_error_title),
+                body = msg,
+                wavFile = validWav,
+                failedModel = modelUsed,
+                altModel = if (transient) pickFallbackLiveModel(modelUsed) else null,
+            )
             return
         }
-        handleFinalText(context, text)
+
+        liveAutoRetryCount = 0
+        handleFinalText(
+            context = context,
+            rawText = text,
+            skipCommands = isHistoryReplay,
+            wavFile = wavFile,
+            durationMs = lastDurationMs,
+            modelUsed = modelUsed,
+            isHistoryReplay = isHistoryReplay,
+        )
     }
 
-    private fun handleFinalText(context: Context, rawText: String, skipCommands: Boolean = false) {
+    private fun handleFinalText(
+        context: Context,
+        rawText: String,
+        skipCommands: Boolean = false,
+        wavFile: File? = lastWavFile,
+        durationMs: Long = lastDurationMs,
+        modelUsed: String = PrefsStore.settings.value.transcribeModel,
+        isHistoryReplay: Boolean = false,
+    ) {
         val text = rawText.trim()
+        val validWav = wavFile?.takeIf { it.exists() && it.length() > 44L }
         if (text.isEmpty()) {
             DictationImeService.instance?.resetDraft()
             DictationAccessibilityService.instance?.resetDraft()
+            liveAutoRetryCount = 0
+            if (!isHistoryReplay && validWav != null) {
+                val dur = if (durationMs > 0L) durationMs else wavDurationMs(validWav)
+                PrefsStore.addHistory(validWav, dur, "[нет текста]", modelUsed)
+            }
+            val emptyTitle = context.getString(R.string.overlay_empty_title)
             _state.value = DictationUiState.IDLE
-            _statusMessage.value = "Нет текста в ответе"
-            TtsHelper.speak("Нет текста в ответе")
+            _statusMessage.value = emptyTitle
+            TtsHelper.speak(emptyTitle)
+            showRetryOrToast(
+                context = context,
+                title = emptyTitle,
+                body = emptyTitle,
+                wavFile = validWav,
+                failedModel = modelUsed,
+                altModel = null,
+            )
             return
         }
 
@@ -396,10 +595,21 @@ object DictationController {
             if (action != null) {
                 DictationImeService.instance?.resetDraft()
                 DictationAccessibilityService.instance?.resetDraft()
+                liveAutoRetryCount = 0
+                if (!isHistoryReplay && wavFile != null) {
+                    runCatching { wavFile.delete() }
+                    if (lastWavFile === wavFile) lastWavFile = null
+                }
                 _state.value = DictationUiState.IDLE
                 executeCommand(context, action)
                 return
             }
+        }
+
+        // Normal dictation (not a voice command): save to history once.
+        if (!isHistoryReplay && validWav != null) {
+            val dur = if (durationMs > 0L) durationMs else wavDurationMs(validWav)
+            PrefsStore.addHistory(validWav, dur, text, modelUsed)
         }
 
         val s = PrefsStore.settings.value
@@ -465,11 +675,21 @@ object DictationController {
                 })
             }
             VoiceCommandProcessor.Action.OpenHistory -> {
-                context.startActivity(Intent(context, MainActivity::class.java).apply {
-                    putExtra("open_settings", true)
-                    putExtra("tab", 2)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                })
+                val svc = DictationAccessibilityService.instance
+                if (svc != null) {
+                    val recent = PrefsStore.history.value.take(3)
+                    if (recent.isEmpty()) {
+                        TtsHelper.speak(context.getString(R.string.history_empty))
+                    } else {
+                        svc.showHistoryOverlay(recent)
+                    }
+                } else {
+                    context.startActivity(Intent(context, MainActivity::class.java).apply {
+                        putExtra("open_settings", true)
+                        putExtra("tab", 2)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                }
             }
             VoiceCommandProcessor.Action.CheckBalance -> checkElevenLabsBalance()
             VoiceCommandProcessor.Action.ToggleRecord -> toggleDictation(context)
@@ -584,18 +804,46 @@ object DictationController {
         replayHistoryItem(context, first, PrefsStore.settings.value.transcribeModel)
     }
 
-    fun replayHistoryItem(context: Context, item: HistoryItem, modelOverride: String? = null) {
-        val file = File(item.filePath)
-        if (!file.exists()) {
+    fun retryWavWithModel(
+        context: Context,
+        wavFile: File,
+        targetModel: String,
+        isFallback: Boolean = false,
+    ) {
+        if (!wavFile.exists() || wavFile.length() <= 44L) {
             TtsHelper.speak("Файл записи не найден")
             return
         }
+        liveAutoRetryCount = 0
+        lastWavFile = wavFile
+        lastDraftWritten = ""
+        val suffix = if (isFallback) " [запасная модель]" else " [повтор]"
+        sendWavToCloudModel(
+            context = context,
+            wavFile = wavFile,
+            targetModel = targetModel,
+            diagSuffix = suffix,
+            isHistoryReplay = true,
+        )
+    }
+
+    private fun sendWavToCloudModel(
+        context: Context,
+        wavFile: File,
+        targetModel: String,
+        diagSuffix: String,
+        isHistoryReplay: Boolean,
+    ) {
         val baseSettings = PrefsStore.settings.value
-        val s = if (!modelOverride.isNullOrBlank()) baseSettings.copy(transcribeModel = modelOverride) else baseSettings
-        val engine = Defaults.engineOf(s.transcribeModel)
+        val s = baseSettings.copy(transcribeModel = targetModel)
+        val engine = Defaults.engineOf(targetModel)
+        lastWavFile = wavFile
+        lastEndTimeMs = System.currentTimeMillis()
         _state.value = DictationUiState.PROCESSING
-        _statusMessage.value = "Обработка (${s.transcribeModel})..."
-        TtsHelper.speak("Обрабатываю запись через ${s.transcribeModel}")
+        _statusMessage.value = "Обработка ($targetModel)$diagSuffix..."
+        if (!diagSuffix.contains("автоповтор")) {
+            TtsHelper.speak("Обрабатываю запись через $targetModel")
+        }
 
         when (engine) {
             EngineKind.TINYASR -> tinyExecutor.execute {
@@ -603,36 +851,182 @@ object DictationController {
                     if (TinyAsrModels.missingForModel(s.transcribeModel).isNotEmpty()) {
                         kotlinx.coroutines.runBlocking { TinyAsrModels.ensureBundledExtracted() }
                     }
-                    val pcm = AudioUtils.pcm16BytesToFloat(AudioUtils.readWavPcm16(file))
+                    val pcm = AudioUtils.pcm16BytesToFloat(AudioUtils.readWavPcm16(wavFile))
                     val res = TinyAsrEngine.transcribeAudio(s.transcribeModel, s.liveLangMode, pcm)
                     saveTinyDiagnostics(s.transcribeModel, res, MicStats(), res.finishMs)
-                    TtsHelper.postMain { handleFinalText(context, res.text, skipCommands = true) }
+                    TtsHelper.postMain {
+                        if (res.error.isNotEmpty() && res.text.isEmpty()) {
+                            val errMsg = "Ошибка TinyASR: ${res.error}"
+                            _state.value = DictationUiState.IDLE
+                            _statusMessage.value = errMsg
+                            TtsHelper.speak(errMsg)
+                            showRetryOrToast(context, "Ошибка TinyASR", errMsg, wavFile, targetModel, null)
+                        } else {
+                            handleFinalText(
+                                context = context,
+                                rawText = res.text,
+                                skipCommands = true,
+                                wavFile = wavFile,
+                                modelUsed = targetModel,
+                                isHistoryReplay = isHistoryReplay,
+                            )
+                        }
+                    }
                 }.onFailure { e ->
                     TtsHelper.postMain {
+                        val errMsg = "Ошибка TinyASR: ${e.message}"
                         _state.value = DictationUiState.IDLE
-                        TtsHelper.speak("Ошибка TinyASR: ${e.message}")
+                        _statusMessage.value = errMsg
+                        TtsHelper.speak(errMsg)
+                        showRetryOrToast(context, "Ошибка TinyASR", errMsg, wavFile, targetModel, null)
                     }
                 }
             }
-            EngineKind.ELEVENLABS_LIVE, EngineKind.ELEVENLABS_BATCH -> scope.launch {
-                val res = ElevenLabsClient.transcribeBatch(file, s)
+            EngineKind.GEMINI_LIVE -> scope.launch {
+                val pcm = runCatching { AudioUtils.readWavPcm16(wavFile) }.getOrDefault(ByteArray(0))
+                if (pcm.isEmpty()) {
+                    TtsHelper.postMain {
+                        _state.value = DictationUiState.IDLE
+                        TtsHelper.speak("Файл записи пуст")
+                    }
+                    return@launch
+                }
+                val client = GeminiLiveClient(
+                    settings = s,
+                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
+                    onDone = { text, diag, err ->
+                        TtsHelper.postMain {
+                            finishCloudResult(
+                                context = context,
+                                text = text,
+                                diag = diag,
+                                err = err,
+                                modelOverride = targetModel,
+                                diagSuffix = diagSuffix,
+                                wavFile = wavFile,
+                                isHistoryReplay = isHistoryReplay,
+                            )
+                        }
+                    }
+                )
+                activeGeminiLive = client
+                client.start()
+                var offset = 0
+                val step = 3200
+                while (offset < pcm.size) {
+                    val end = (offset + step).coerceAtMost(pcm.size)
+                    client.sendPcm16(pcm.copyOfRange(offset, end))
+                    offset = end
+                }
+                lastEndTimeMs = System.currentTimeMillis()
+                client.endStream()
+            }
+            EngineKind.ELEVENLABS_LIVE -> scope.launch {
+                val pcm = runCatching { AudioUtils.readWavPcm16(wavFile) }.getOrDefault(ByteArray(0))
+                if (pcm.isEmpty()) {
+                    TtsHelper.postMain {
+                        _state.value = DictationUiState.IDLE
+                        TtsHelper.speak("Файл записи пуст")
+                    }
+                    return@launch
+                }
+                val client = ElevenLabsLiveClient(
+                    settings = s,
+                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
+                    onDone = { text, diag, err ->
+                        TtsHelper.postMain {
+                            finishCloudResult(
+                                context = context,
+                                text = text,
+                                diag = diag,
+                                err = err,
+                                modelOverride = targetModel,
+                                diagSuffix = diagSuffix,
+                                wavFile = wavFile,
+                                isHistoryReplay = isHistoryReplay,
+                            )
+                        }
+                    }
+                )
+                activeElevenLive = client
+                client.start()
+                var offset = 0
+                val step = 3200
+                while (offset < pcm.size) {
+                    val end = (offset + step).coerceAtMost(pcm.size)
+                    client.sendPcm16(pcm.copyOfRange(offset, end))
+                    offset = end
+                }
+                lastEndTimeMs = System.currentTimeMillis()
+                client.endStream()
+            }
+            EngineKind.ELEVENLABS_BATCH -> scope.launch {
+                val res = ElevenLabsClient.transcribeBatch(wavFile, s)
                 TtsHelper.postMain {
                     res.fold(
-                        onSuccess = { handleFinalText(context, it, skipCommands = true) },
-                        onFailure = { e -> _state.value = DictationUiState.IDLE; TtsHelper.speak("Ошибка ElevenLabs: ${e.message}") }
+                        onSuccess = {
+                            handleFinalText(
+                                context = context,
+                                rawText = it,
+                                skipCommands = true,
+                                wavFile = wavFile,
+                                modelUsed = targetModel,
+                                isHistoryReplay = isHistoryReplay,
+                            )
+                        },
+                        onFailure = { e ->
+                            val errMsg = "Ошибка ElevenLabs: ${e.message}"
+                            _state.value = DictationUiState.IDLE
+                            _statusMessage.value = errMsg
+                            TtsHelper.speak(errMsg)
+                            showRetryOrToast(context, context.getString(R.string.overlay_error_title), errMsg, wavFile, targetModel, null)
+                        }
                     )
                 }
             }
-            EngineKind.GEMINI_LIVE, EngineKind.GEMINI_BATCH -> scope.launch {
-                val res = GeminiClient.transcribeAudioBatch(file, s)
+            EngineKind.GEMINI_BATCH -> scope.launch {
+                val res = GeminiClient.transcribeAudioBatch(wavFile, s)
                 TtsHelper.postMain {
                     res.fold(
-                        onSuccess = { handleFinalText(context, it, skipCommands = true) },
-                        onFailure = { e -> _state.value = DictationUiState.IDLE; TtsHelper.speak("Ошибка Gemini: ${e.message}") }
+                        onSuccess = {
+                            handleFinalText(
+                                context = context,
+                                rawText = it,
+                                skipCommands = true,
+                                wavFile = wavFile,
+                                modelUsed = targetModel,
+                                isHistoryReplay = isHistoryReplay,
+                            )
+                        },
+                        onFailure = { e ->
+                            val errMsg = "Ошибка Gemini: ${e.message}"
+                            _state.value = DictationUiState.IDLE
+                            _statusMessage.value = errMsg
+                            TtsHelper.speak(errMsg)
+                            showRetryOrToast(context, context.getString(R.string.overlay_error_title), errMsg, wavFile, targetModel, null)
+                        }
                     )
                 }
             }
         }
+    }
+
+    fun replayHistoryItem(context: Context, item: HistoryItem, modelOverride: String? = null) {
+        val file = File(item.filePath)
+        if (!file.exists()) {
+            TtsHelper.speak("Файл записи не найден")
+            return
+        }
+        val targetModel = if (!modelOverride.isNullOrBlank()) modelOverride else PrefsStore.settings.value.transcribeModel
+        liveAutoRetryCount = 0
+        lastDraftWritten = ""
+        sendWavToCloudModel(
+            context = context,
+            wavFile = file,
+            targetModel = targetModel,
+            diagSuffix = " [из истории]",
+            isHistoryReplay = true,
+        )
     }
 
     fun transcribePickedAudio(context: Context, uri: Uri) {
@@ -710,6 +1104,7 @@ object DictationController {
                     onSuccess = { (spoken, report) ->
                         _balanceReport.value = report
                         TtsHelper.speak(spoken)
+                        DictationAccessibilityService.instance?.showBalanceOverlay(report)
                     },
                     onFailure = { e ->
                         _balanceReport.value = "Ошибка: ${e.message}"

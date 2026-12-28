@@ -47,4 +47,17 @@
     <string name="pref_post_focus_button">На кнопке диктовки</string>
     <string name="tinyasr_bundled_ready">Встроено в приложение (готово офлайн)</string>
     <string name="tinyasr_preparing">Подготовка офлайн-моделей...</string>
+    <string name="history_empty">История записей пуста</string>
+    <string name="overlay_close">Закрыть</string>
+    <string name="overlay_retry">Повторить</string>
+    <string name="overlay_share_audio">Поделиться аудио</string>
+    <string name="overlay_send_via_model">Отправить через %1$s</string>
+    <string name="overlay_history_title">Последние записи</string>
+    <string name="overlay_history_replay_desc">Повторить запись %1$d: %2$s, %3$s с, %4$s</string>
+    <string name="overlay_history_play_desc">Воспроизвести запись %1$d</string>
+    <string name="overlay_history_stop_desc">Остановить запись %1$d</string>
+    <string name="overlay_history_share_desc">Поделиться записью %1$d</string>
+    <string name="overlay_error_title">Ошибка диктовки</string>
+    <string name="overlay_empty_title">Нет текста в ответе</string>
+    <string name="overlay_balance_title">Баланс ElevenLabs</string>
 </resources>

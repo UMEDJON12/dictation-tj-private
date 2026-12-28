@@ -47,4 +47,17 @@
     <string name="pref_post_focus_button">Dictation button</string>
     <string name="tinyasr_bundled_ready">Built into the app (ready offline)</string>
     <string name="tinyasr_preparing">Preparing offline models...</string>
+    <string name="history_empty">Recording history is empty</string>
+    <string name="overlay_close">Close</string>
+    <string name="overlay_retry">Retry</string>
+    <string name="overlay_share_audio">Share audio</string>
+    <string name="overlay_send_via_model">Send via %1$s</string>
+    <string name="overlay_history_title">Recent recordings</string>
+    <string name="overlay_history_replay_desc">Retry recording %1$d: %2$s, %3$s s, %4$s</string>
+    <string name="overlay_history_play_desc">Play recording %1$d</string>
+    <string name="overlay_history_stop_desc">Stop recording %1$d</string>
+    <string name="overlay_history_share_desc">Share recording %1$d</string>
+    <string name="overlay_error_title">Dictation error</string>
+    <string name="overlay_empty_title">No text in response</string>
+    <string name="overlay_balance_title">ElevenLabs balance</string>
 </resources>

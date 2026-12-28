@@ -47,4 +47,17 @@
     <string name="pref_post_focus_button">Дар тугмаи диктовка</string>
     <string name="tinyasr_bundled_ready">Дар барнома ҷойгир аст (офлайн омода)</string>
     <string name="tinyasr_preparing">Омодасозии моделҳои офлайн...</string>
+    <string name="history_empty">Таърихи сабтҳо холӣ аст</string>
+    <string name="overlay_close">Пӯшидан</string>
+    <string name="overlay_retry">Такрор</string>
+    <string name="overlay_share_audio">Мубодилаи аудио</string>
+    <string name="overlay_send_via_model">Ирсол тавассути %1$s</string>
+    <string name="overlay_history_title">Сабтҳои охирин</string>
+    <string name="overlay_history_replay_desc">Такрори сабти %1$d: %2$s, %3$s с, %4$s</string>
+    <string name="overlay_history_play_desc">Пахши сабти %1$d</string>
+    <string name="overlay_history_stop_desc">Боздошти сабти %1$d</string>
+    <string name="overlay_history_share_desc">Мубодилаи сабти %1$d</string>
+    <string name="overlay_error_title">Хатогии диктовка</string>
+    <string name="overlay_empty_title">Дар ҷавоб матн нест</string>
+    <string name="overlay_balance_title">Тавозуни ElevenLabs</string>
 </resources>

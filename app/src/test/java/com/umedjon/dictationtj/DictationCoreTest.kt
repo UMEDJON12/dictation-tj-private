@@ -1,9 +1,11 @@
 package com.umedjon.dictationtj
 
+import com.umedjon.dictationtj.commands.VoiceCommandProcessor
 import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.EngineKind
 import com.umedjon.dictationtj.network.ElevenLabsClient
 import com.umedjon.dictationtj.network.GeminiClient
+import com.umedjon.dictationtj.service.DictationController
 import com.umedjon.dictationtj.tinyasr.TinyAsrModels
 import com.umedjon.dictationtj.util.AudioUtils
 import org.junit.Assert.assertEquals
@@ -59,13 +61,39 @@ class DictationCoreTest {
 
     @Test
     fun geminiLiveEndWaitMsMatchesRules() {
-        assertEquals(450L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = true, timeoutMs = 15_000L))
-        assertEquals(450L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = true, timeoutMs = 15_000L))
+        assertEquals(130L, GeminiClient.LIVE_FINAL_TAIL_MS)
+        assertEquals(130L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = true, timeoutMs = 15_000L))
+        assertEquals(130L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = true, timeoutMs = 15_000L))
         assertEquals(10_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 5_000L))
         assertEquals(15_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 15_000L))
         assertEquals(25_000L, GeminiClient.computeLiveEndWaitMs("gemini-3.5-transcribe-live", hasFinal = false, timeoutMs = 60_000L))
         assertEquals(6_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 5_000L))
         assertEquals(15_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 30_000L))
+    }
+
+    @Test
+    fun transientErrorsAndFallbackModel() {
+        assertTrue(DictationController.isTransientServerError("closed:1011:Internal error encountered"))
+        assertTrue(DictationController.isTransientServerError("This model is currently experiencing HIGH DEMAND"))
+        assertTrue(DictationController.isTransientServerError("server:overloaded"))
+        assertTrue(DictationController.isTransientServerError("HTTP 503 UNAVAILABLE"))
+        assertTrue(DictationController.isTransientServerError("server:internal error"))
+        assertFalse(DictationController.isTransientServerError("HTTP 401 API key invalid"))
+        assertFalse(DictationController.isTransientServerError("wserror:timeout"))
+
+        assertEquals("gemini-3.5-transcribe-live", DictationController.pickFallbackLiveModel("gemini-transcribe-live-1"))
+        assertEquals("gemini-4-live", DictationController.pickFallbackLiveModel("gemini-3.5-transcribe-live"))
+        assertEquals(null, DictationController.pickFallbackLiveModel("gemini-4-live"))
+        assertEquals(null, DictationController.pickFallbackLiveModel("tinyasr-auto"))
+    }
+
+    @Test
+    fun voiceCommandsMatchBeforeHistory() {
+        assertEquals(VoiceCommandProcessor.Action.OpenHistory, VoiceCommandProcessor.match("последний"))
+        assertEquals(VoiceCommandProcessor.Action.OpenHistory, VoiceCommandProcessor.match("Последние."))
+        assertEquals(VoiceCommandProcessor.Action.CheckBalance, VoiceCommandProcessor.match("баланс"))
+        assertEquals(VoiceCommandProcessor.Action.OpenSettings, VoiceCommandProcessor.match("настройки"))
+        assertEquals(null, VoiceCommandProcessor.match("Привет, как у тебя дела сегодня"))
     }
 
     @Test

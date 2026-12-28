@@ -11,19 +11,26 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.view.ViewCompat
@@ -32,7 +39,11 @@ import com.umedjon.dictationtj.MainActivity
 import com.umedjon.dictationtj.NotificationChannels
 import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.data.Defaults
+import com.umedjon.dictationtj.data.HistoryItem
 import com.umedjon.dictationtj.data.PrefsStore
+import com.umedjon.dictationtj.util.AudioUtils
+import com.umedjon.dictationtj.util.TtsHelper
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +68,9 @@ class DictationAccessibilityService : AccessibilityService() {
     private var overlayButton: Button? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayVisible = false
+    private var modalOverlayView: View? = null
+    private var modalPlayer: MediaPlayer? = null
+    private var modalPlayingIndex: Int = -1
     private var lastImeVisible = false
     private val delayedOverlayRefresh = Runnable { refreshOverlayVisibility() }
     private val autoFocusOverlayRunnable = Runnable { focusOverlayButtonNow() }
@@ -130,6 +144,7 @@ class DictationAccessibilityService : AccessibilityService() {
         a11yBtnCallback = null
         stateJob?.cancel()
         serviceScope.cancel()
+        dismissModalOverlay(restoreInputFocus = false)
         removeOverlay()
         if (instance === this) instance = null
         _connected.value = false
@@ -439,6 +454,434 @@ class DictationAccessibilityService : AccessibilityService() {
         runCatching {
             if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        }
+    }
+
+    private fun stopModalPlayer() {
+        runCatching {
+            modalPlayer?.stop()
+        }
+        runCatching {
+            modalPlayer?.release()
+        }
+        modalPlayer = null
+        modalPlayingIndex = -1
+    }
+
+    fun dismissModalOverlay(restoreInputFocus: Boolean = false) {
+        mainHandler.post {
+            stopModalPlayer()
+            val v = modalOverlayView
+            if (v != null) {
+                runCatching { windowManager?.removeView(v) }
+                modalOverlayView = null
+            }
+            if (restoreInputFocus) {
+                mainHandler.postDelayed({ focusInputNodeNow() }, 120L)
+            }
+        }
+    }
+
+    private fun removeModalOverlayImmediate() {
+        stopModalPlayer()
+        val v = modalOverlayView ?: return
+        runCatching { windowManager?.removeView(v) }
+        modalOverlayView = null
+    }
+
+    private fun makeRoundedBg(colorHex: String, radiusDp: Int = 14, strokeHex: String? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(colorHex))
+            if (strokeHex != null) setStroke(dp(1), Color.parseColor(strokeHex))
+        }
+
+    private fun makeModalButton(
+        text: String,
+        bgColorHex: String,
+        desc: String? = null,
+        minW: Int = dp(48),
+        minH: Int = dp(48),
+    ): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        background = makeRoundedBg(bgColorHex, radiusDp = 12, strokeHex = "#40FFFFFF")
+        minimumWidth = minW
+        minimumHeight = minH
+        minWidth = minW
+        minHeight = minH
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        if (!desc.isNullOrBlank()) contentDescription = desc
+    }
+
+    private fun showModalOverlayCard(card: LinearLayout, focusTarget: View) {
+        val wm = windowManager ?: return
+        removeModalOverlayImmediate()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#88000000"))
+            isClickable = true
+            isFocusable = false
+            setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+        }
+        card.isClickable = true
+        val cardLp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+        ).apply {
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            topMargin = dp(40)
+            bottomMargin = dp(40)
+        }
+        root.addView(card, cardLp)
+
+        val wmLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        )
+        runCatching {
+            wm.addView(root, wmLp)
+            modalOverlayView = root
+            mainHandler.postDelayed({
+                if (modalOverlayView === root && focusTarget.isAttachedToWindow) {
+                    runCatching {
+                        focusTarget.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                        focusTarget.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+                    }
+                }
+            }, 150L)
+        }
+    }
+
+    fun showHistoryOverlay(items: List<HistoryItem>) {
+        mainHandler.post {
+            val recent = items.take(3)
+            if (recent.isEmpty()) {
+                TtsHelper.speak(getString(R.string.history_empty))
+                return@post
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            val titleView = TextView(this).apply {
+                text = getString(R.string.overlay_history_title)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(10))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val playButtons = mutableListOf<Button>()
+            fun resetPlayButtons() {
+                playButtons.forEachIndexed { i, b ->
+                    b.text = "▶"
+                    b.contentDescription = getString(R.string.overlay_history_play_desc, i + 1)
+                }
+            }
+
+            recent.forEachIndexed { idx, item ->
+                val num = idx + 1
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(52)
+                }
+                val itemView = TextView(this).apply {
+                    text = "$num. ${item.time} (${item.durationSec} с)\n${item.preview}"
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    background = makeRoundedBg("#2D2D2D", radiusDp = 12, strokeHex = "#33FFFFFF")
+                    minimumHeight = dp(48)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    isClickable = true
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    contentDescription = getString(
+                        R.string.overlay_history_replay_desc,
+                        num,
+                        item.time,
+                        item.durationSec,
+                        item.preview,
+                    )
+                    setOnClickListener {
+                        dismissModalOverlay(restoreInputFocus = false)
+                        DictationController.replayHistoryItem(this@DictationAccessibilityService, item)
+                    }
+                }
+                row.addView(
+                    itemView,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+
+                val playBtn = makeModalButton(
+                    text = "▶",
+                    bgColorHex = "#37474F",
+                    desc = getString(R.string.overlay_history_play_desc, num),
+                    minW = dp(48),
+                    minH = dp(48),
+                )
+                playButtons.add(playBtn)
+                playBtn.setOnClickListener {
+                    if (modalPlayingIndex == idx && modalPlayer != null) {
+                        stopModalPlayer()
+                        resetPlayButtons()
+                        return@setOnClickListener
+                    }
+                    stopModalPlayer()
+                    resetPlayButtons()
+                    val file = File(item.filePath)
+                    if (!file.exists()) {
+                        TtsHelper.speak("Файл записи не найден")
+                        return@setOnClickListener
+                    }
+                    runCatching {
+                        val mp = MediaPlayer().apply {
+                            setDataSource(file.absolutePath)
+                            setOnCompletionListener {
+                                stopModalPlayer()
+                                resetPlayButtons()
+                            }
+                            setOnErrorListener { _, _, _ ->
+                                stopModalPlayer()
+                                resetPlayButtons()
+                                TtsHelper.speak("Не удалось воспроизвести")
+                                true
+                            }
+                            prepare()
+                            start()
+                        }
+                        modalPlayer = mp
+                        modalPlayingIndex = idx
+                        playBtn.text = "■"
+                        playBtn.contentDescription = getString(R.string.overlay_history_stop_desc, num)
+                    }.onFailure {
+                        stopModalPlayer()
+                        resetPlayButtons()
+                        TtsHelper.speak("Не удалось воспроизвести")
+                    }
+                }
+                row.addView(
+                    playBtn,
+                    LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(6) },
+                )
+
+                val shareBtn = makeModalButton(
+                    text = "↗",
+                    bgColorHex = "#455A64",
+                    desc = getString(R.string.overlay_history_share_desc, num),
+                    minW = dp(48),
+                    minH = dp(48),
+                )
+                shareBtn.setOnClickListener {
+                    dismissModalOverlay(restoreInputFocus = false)
+                    AudioUtils.shareAudioFile(this@DictationAccessibilityService, File(item.filePath))
+                }
+                row.addView(
+                    shareBtn,
+                    LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(6) },
+                )
+
+                card.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(8) },
+                )
+            }
+
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+            card.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48),
+                ).apply { topMargin = dp(4) },
+            )
+
+            showModalOverlayCard(card, titleView)
+        }
+    }
+
+    fun showRetryOverlay(
+        title: String,
+        body: String,
+        wavFile: File,
+        failedModel: String,
+        altModel: String? = null,
+    ) {
+        mainHandler.post {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            val titleView = TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(8))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val scrollHeight = (resources.displayMetrics.heightPixels * 0.28f).toInt().coerceAtLeast(dp(96))
+            val bodyView = TextView(this).apply {
+                text = body
+                setTextColor(Color.parseColor("#E0E0E0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            val scroll = ScrollView(this).apply {
+                addView(bodyView)
+            }
+            val scrollLp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (body.length > 220) scrollHeight else ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
+            card.addView(scroll, scrollLp)
+
+            // Horizontal row: STRICT ORDER — LEFT: Close, RIGHT: Retry
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+            btnRow.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) },
+            )
+            val retryBtn = makeModalButton(
+                text = getString(R.string.overlay_retry),
+                bgColorHex = "#1B6EF3",
+            )
+            retryBtn.setOnClickListener {
+                dismissModalOverlay(restoreInputFocus = false)
+                DictationController.retryWavWithModel(
+                    this@DictationAccessibilityService,
+                    wavFile,
+                    failedModel,
+                    isFallback = false,
+                )
+            }
+            btnRow.addView(
+                retryBtn,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) },
+            )
+            card.addView(
+                btnRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+
+            if (!altModel.isNullOrBlank()) {
+                val altBtn = makeModalButton(
+                    text = getString(R.string.overlay_send_via_model, altModel),
+                    bgColorHex = "#00695C",
+                )
+                altBtn.setOnClickListener {
+                    dismissModalOverlay(restoreInputFocus = false)
+                    DictationController.retryWavWithModel(
+                        this@DictationAccessibilityService,
+                        wavFile,
+                        altModel,
+                        isFallback = true,
+                    )
+                }
+                card.addView(
+                    altBtn,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(48),
+                    ).apply { topMargin = dp(8) },
+                )
+            }
+
+            val shareBtn = makeModalButton(
+                text = getString(R.string.overlay_share_audio),
+                bgColorHex = "#455A64",
+            )
+            shareBtn.setOnClickListener {
+                dismissModalOverlay(restoreInputFocus = false)
+                AudioUtils.shareAudioFile(this@DictationAccessibilityService, wavFile)
+            }
+            card.addView(
+                shareBtn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48),
+                ).apply { topMargin = dp(8) },
+            )
+
+            showModalOverlayCard(card, titleView)
+        }
+    }
+
+    fun showBalanceOverlay(report: String) {
+        mainHandler.post {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            val titleView = TextView(this).apply {
+                text = getString(R.string.overlay_balance_title)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(10))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val bodyView = TextView(this).apply {
+                text = report
+                setTextColor(Color.parseColor("#EEEEEE"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setLineSpacing(0f, 1.2f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            val scroll = ScrollView(this).apply { addView(bodyView) }
+            card.addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(12) },
+            )
+
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+            card.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)),
+            )
+
+            showModalOverlayCard(card, titleView)
         }
     }
 
