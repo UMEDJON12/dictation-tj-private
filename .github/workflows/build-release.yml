@@ -8,6 +8,14 @@ on:
       create_public_draft:
         type: boolean
         default: true
+      archive_release_tag:
+        description: 'Optional private release tag to retry only Telegram upload without rebuilding'
+        type: string
+        default: ''
+      archive_run_id:
+        description: 'Optional original successful Run ID for Telegram link caption'
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -27,6 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-java@v6
+        if: inputs.archive_release_tag == ''
         with:
           distribution: temurin
           java-version: '17'
@@ -34,6 +43,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Setup Rust stable for ARM64 Android
+        if: inputs.archive_release_tag == ''
         run: |
           set -euo pipefail
           if ! command -v cargo >/dev/null 2>&1; then
@@ -46,6 +56,7 @@ jobs:
           rustup target add aarch64-linux-android
           rustc --version
       - uses: actions/cache@v6
+        if: inputs.archive_release_tag == ''
         with:
           path: |
             ~/.cargo/registry
@@ -55,6 +66,7 @@ jobs:
           restore-keys: |
             tinyasr-rust-${{ runner.os }}-${{ env.TINYASR_REV }}-
       - uses: actions/cache@v6
+        if: inputs.archive_release_tag == ''
         with:
           path: |
             ~/.gradle/caches
@@ -63,9 +75,11 @@ jobs:
           restore-keys: |
             dictationtj-gradle-${{ runner.os }}-
       - uses: gradle/actions/setup-gradle@v6
+        if: inputs.archive_release_tag == ''
         with:
           cache-read-only: false
       - name: Prepare Android SDK, NDK and version
+        if: inputs.archive_release_tag == ''
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
@@ -84,6 +98,7 @@ jobs:
           echo "SOURCE_DIR=$RUNNER_TEMP/secure" >> "$GITHUB_ENV"
           echo "Using NDK: $NDK_DIR"
       - name: Build native TinyASR JNI (arm64-v8a)
+        if: inputs.archive_release_tag == ''
         run: |
           set -euo pipefail
           rm -rf rust-jni/tinyasr
@@ -98,6 +113,7 @@ jobs:
           cp rust-jni/target/aarch64-linux-android/release/libtinyasr_jni.so app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
           ls -lh app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
       - name: Download TinyASR bundled assets (VAD, TinyLID, TinyPar, TG, EN-RU-UK)
+        if: inputs.archive_release_tag == ''
         run: |
           set -euo pipefail
           mkdir -p app/src/main/assets/tinyasr
@@ -125,8 +141,10 @@ jobs:
           check_min app/src/main/assets/tinyasr/en-ru-uk.tzf.gzip 30000000
           ls -lh app/src/main/assets/tinyasr/
       - name: Unit tests
+        if: inputs.archive_release_tag == ''
         run: ./gradlew --build-cache testDebugUnitTest
       - name: Signed release with R8
+        if: inputs.archive_release_tag == ''
         env:
           P12: ${{ secrets.SIGNING_P12_B64 }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -141,6 +159,7 @@ jobs:
           ./gradlew --build-cache assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$APK"
       - name: Verify signature and Post-R8
+        if: inputs.archive_release_tag == ''
         run: |
           set -euo pipefail
           "$BT/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/cert"
@@ -154,7 +173,7 @@ jobs:
           echo "============================="
           python3 .github/scripts/release.py "$APK" "$RUNNER_TEMP/info" "$RUNNER_TEMP/cert" "$VERSION" "$RUNNER_TEMP/resources.txt" "$RUNNER_TEMP/dex-packages.txt"
       - name: Archive source and signing identity in verified private repository
-        if: inputs.publish_private_release
+        if: inputs.archive_release_tag == '' && inputs.publish_private_release
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_BACKUP_TOKEN }}
         run: |
@@ -166,28 +185,53 @@ jobs:
           test "$(gh api repos/$VAULT --jq '.private')" = true
           gh release create "$TAG" -R "$VAULT" --title "Диктовка TJ $VERSION" --notes "$GITHUB_SHA" "$APK" "$zip" >> "$GITHUB_STEP_SUMMARY"
           echo "https://github.com/$VAULT/releases/download/$TAG/$(basename "$zip")" >> "$GITHUB_STEP_SUMMARY"
-      - name: Send to private Telegram forum
-        if: inputs.publish_private_release
-        continue-on-error: true
-        timeout-minutes: 6
+      - name: Download existing private release for Telegram retry
+        if: inputs.archive_release_tag != ''
         env:
+          GH_TOKEN: ${{ secrets.PRIVATE_BACKUP_TOKEN }}
+          RETRY_TAG: ${{ inputs.archive_release_tag }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$VAULT --jq '.visibility')" = private
+          SOURCE_DIR="$RUNNER_TEMP/secure"
+          APK_DIR="$RUNNER_TEMP/apk"
+          mkdir -p "$SOURCE_DIR" "$APK_DIR"
+          gh release download "$RETRY_TAG" -R "$VAULT" -p "*.apk" -D "$APK_DIR"
+          gh release download "$RETRY_TAG" -R "$VAULT" -p "*-Full-Source-PRIVATE.zip" -D "$SOURCE_DIR"
+          APK=$(ls "$APK_DIR"/*.apk | head -n 1)
+          echo "VERIFIED_APK=$APK" >> "$GITHUB_ENV"
+          echo "SOURCE_DIR=$SOURCE_DIR" >> "$GITHUB_ENV"
+          ls -lh "$APK_DIR" "$SOURCE_DIR"
+      - name: Install isolated Telegram dependencies
+        if: inputs.publish_private_release || inputs.archive_release_tag != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          python3 -I -m venv "$RUNNER_TEMP/tg"
+          "$RUNNER_TEMP/tg/bin/python" -I -m pip install -q --no-cache-dir --require-hashes -r .github/scripts/archive.txt
+          "$RUNNER_TEMP/tg/bin/python" -I -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /dev/stdin <<'FAST' || echo "Using Telethon without cryptg"
+          cryptg==0.6.1 --hash=sha256:ec79ef69eda694c7e71a3ffef91a0cc353099ec14cee5c3038567c4ae313d634 --hash=sha256:ed1b548f31987a6069dd70e25468bff2dd2fd1bb7bcbc94bdc4d7d5ac8131c67
+          FAST
+      - name: Send to private Telegram forum
+        if: inputs.publish_private_release || inputs.archive_release_tag != ''
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          ORIGINAL_RUN: ${{ inputs.archive_run_id }}
           APP_NAME: Диктовка TJ
-          VERIFIED_APK: ${{ env.APK }}
+          VERIFIED_APK: ${{ env.VERIFIED_APK || env.APK }}
           TG_ARCHIVE_API_ID: ${{ secrets.TG_ARCHIVE_API_ID }}
           TG_ARCHIVE_API_HASH: ${{ secrets.TG_ARCHIVE_API_HASH }}
           TG_ARCHIVE_SESSION: ${{ secrets.TG_ARCHIVE_SESSION }}
           TG_ARCHIVE_CHAT_ID: ${{ secrets.TG_ARCHIVE_CHAT_ID }}
           TG_ARCHIVE_TOPIC_ID: ${{ secrets.TG_ARCHIVE_TOPIC_ID }}
-        run: |
-          set -euo pipefail
-          python3 -I -m venv "$RUNNER_TEMP/tg"
-          "$RUNNER_TEMP/tg/bin/python" -I -m pip install -q --no-cache-dir --require-hashes -r .github/scripts/archive.txt
-          "$RUNNER_TEMP/tg/bin/python" -I .github/scripts/archive_telegram.py
+        run: '"$RUNNER_TEMP/tg/bin/python" -I .github/scripts/archive_telegram.py'
       - name: Remove signing material
         if: always()
-        run: rm -rf "$RUNNER_TEMP/secure" "$RUNNER_TEMP/tg"
+        run: rm -rf "$RUNNER_TEMP/secure" "$RUNNER_TEMP/apk" "$RUNNER_TEMP/tg"
       - name: Draft only in updates repository
-        if: inputs.create_public_draft
+        if: inputs.archive_release_tag == '' && inputs.create_public_draft
         env:
           GH_TOKEN: ${{ secrets.UPDATES_REPO_TOKEN }}
         run: |

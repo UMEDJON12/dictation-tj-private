@@ -4,6 +4,7 @@ import html
 import logging
 import os
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +71,42 @@ async def destination(client, chat_id, topic_id, app):
     return group
 
 
+async def upload_document(client, path, filename):
+    size = path.stat().st_size
+    if size <= 10 * 1024 * 1024:
+        return await client.upload_file(str(path), file_name=filename)
+
+    # Keep multiple 512 KB parts in flight so large APKs upload quickly instead of
+    # stalling on per-part RTT with single-threaded upload_file().
+    chunk = 512 * 1024
+    total = (size + chunk - 1) // chunk
+    file_id = secrets.randbits(63)
+    parts = iter(range(total))
+    done = 0
+    last_mark = 0
+    with path.open("rb") as stream:
+        async def worker():
+            nonlocal done, last_mark
+            for index in parts:
+                # No await between taking a part number and reading its bytes.
+                data = stream.read(chunk)
+                if len(data) != min(chunk, size - index * chunk):
+                    raise IOError("Incomplete archive read")
+                if not await client(functions.upload.SaveBigFilePartRequest(file_id, index, total, data)):
+                    raise IOError("Unconfirmed archive part")
+                done += 1
+                pct = (done * 100) // total
+                mark = (pct // 25) * 25
+                if mark in (25, 50, 75, 100) and mark > last_mark:
+                    last_mark = mark
+                    print(f"Uploading {path.suffix}: {mark}% ({done}/{total} parts)", flush=True)
+
+        async with asyncio.TaskGroup() as group:
+            for _ in range(6):
+                group.create_task(worker())
+    return types.InputFileBig(file_id, total, filename)
+
+
 async def main():
     logging.disable(logging.CRITICAL)
     app = os.environ["APP_NAME"]
@@ -79,7 +116,7 @@ async def main():
     label = f"{app} {version(apk)}"
     source_caption = f"{label} — исходный код и ключи"
     run = (f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
-           f"/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+           f"/actions/runs/{os.getenv('ORIGINAL_RUN') or os.environ['GITHUB_RUN_ID']}")
     client = TelegramClient(
         StringSession(os.environ["TG_ARCHIVE_SESSION"]),
         int(os.environ["TG_ARCHIVE_API_ID"]), os.environ["TG_ARCHIVE_API_HASH"],
@@ -96,7 +133,7 @@ async def main():
             (archive, "application/zip", html.escape(source_caption)),
         ):
             filename = path.name.replace("-full-source.zip", "-Full-Source-PRIVATE.zip")
-            upload = await client.upload_file(str(path), file_name=filename)
+            upload = await upload_document(client, path, filename)
             group = await destination(client, chat_id, topic_id, app)
             message = await client.send_file(
                 group, upload, force_document=True, mime_type=mime,
