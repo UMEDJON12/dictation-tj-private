@@ -106,7 +106,7 @@ jobs:
           git -C rust-jni/tinyasr checkout --detach "$TINYASR_REV"
           TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,--no-undefined"
           export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
           cargo build --manifest-path rust-jni/Cargo.toml --release --target aarch64-linux-android
@@ -116,12 +116,17 @@ jobs:
           if [ ! -x "$READELF" ]; then
             READELF="$(command -v readelf)"
           fi
-          export READELF NDK_DIR
+          LLVM_NM="$TOOLCHAIN/llvm-nm"
+          if [ ! -x "$LLVM_NM" ]; then
+            LLVM_NM="$(command -v nm)"
+          fi
+          export READELF LLVM_NM NDK_DIR
           python3 - <<'PY'
           import os, re, shutil, subprocess, sys
           from pathlib import Path
 
           readelf = os.environ["READELF"]
+          llvm_nm = os.environ["LLVM_NM"]
           jni_dir = Path("app/src/main/jniLibs/arm64-v8a")
           so_path = jni_dir / "libtinyasr_jni.so"
           ndk_dir = Path(os.environ["NDK_DIR"])
@@ -164,8 +169,44 @@ jobs:
                   elif lib not in system_libs and not lib.startswith("libGLESv"):
                       sys.exit(f"ERROR: unexpected non-system NEEDED library: {lib}")
 
+          def check_symbols(path: Path):
+              print(f"=== {llvm_nm} -uD {path.name} (UND check) ===")
+              und_out = subprocess.check_output([llvm_nm, "-uD", str(path)], text=True)
+              bad = [
+                  line.strip() for line in und_out.splitlines()
+                  if re.search(r"\b(tinyasr_|tinylid_)", line)
+              ]
+              if bad:
+                  for line in bad:
+                      print(f"BAD UND: {line}")
+                  sys.exit(f"ERROR: found {len(bad)} undefined tinyasr_/tinylid_ symbols in {path.name}")
+              print("OK: 0 undefined tinyasr_/tinylid_ symbols")
+
+              print(f"=== {llvm_nm} -D {path.name} (JNI exports) ===")
+              def_out = subprocess.check_output([llvm_nm, "-D", str(path)], text=True)
+              expected_jni = [
+                  "version", "loadModel", "freeModel", "modelLangs",
+                  "loadLid", "freeLid", "detectLanguage",
+                  "createSession", "pushSession", "finishSession", "freeSession",
+                  "transcribeFile",
+              ]
+              exported = set()
+              for line in def_out.splitlines():
+                  parts = line.split()
+                  if len(parts) >= 3 and parts[1] in ("T", "W"):
+                      name = parts[2]
+                      if name.startswith("Java_com_umedjon_dictationtj_tinyasr_TinyAsrNative_"):
+                          print(f"EXPORTED: {name}")
+                          exported.add(name)
+              prefix = "Java_com_umedjon_dictationtj_tinyasr_TinyAsrNative_"
+              missing = [fn for fn in expected_jni if f"{prefix}{fn}" not in exported]
+              if missing:
+                  sys.exit(f"ERROR: missing JNI exports: {missing}")
+              print(f"OK: all {len(expected_jni)} JNI functions exported")
+
           check_align(so_path)
           check_needed(so_path)
+          check_symbols(so_path)
           PY
           ls -lh app/src/main/jniLibs/arm64-v8a/
       - name: Download TinyASR bundled assets (VAD, TinyLID, TinyPar, TG, EN-RU-UK)
