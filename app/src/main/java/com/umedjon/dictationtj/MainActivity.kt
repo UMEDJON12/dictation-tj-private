@@ -1,0 +1,891 @@
+package com.umedjon.dictationtj
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.umedjon.dictationtj.commands.VoiceCommandProcessor
+import com.umedjon.dictationtj.data.AppSettings
+import com.umedjon.dictationtj.data.Defaults
+import com.umedjon.dictationtj.data.EngineKind
+import com.umedjon.dictationtj.data.HistoryItem
+import com.umedjon.dictationtj.data.LiveLangMode
+import com.umedjon.dictationtj.data.LiveThinkingLevel
+import com.umedjon.dictationtj.data.MicGainMode
+import com.umedjon.dictationtj.data.PrefsStore
+import com.umedjon.dictationtj.service.DictationAccessibilityService
+import com.umedjon.dictationtj.service.DictationController
+import com.umedjon.dictationtj.service.DictationUiState
+import com.umedjon.dictationtj.tinyasr.TinyAsrModels
+import com.umedjon.dictationtj.updates.UpdateStage
+import com.umedjon.dictationtj.updates.UpdateState
+import com.umedjon.dictationtj.updates.Updates
+import com.umedjon.dictationtj.util.AudioUtils
+import com.umedjon.dictationtj.util.TtsHelper
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    private val selectedTab = mutableIntStateOf(0)
+    private val showCommands = mutableStateOf(false)
+
+    private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) DictationController.toggleDictation(this)
+        else TtsHelper.speak("Нужно разрешение на микрофон")
+    }
+
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private val audioPickerLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) DictationController.transcribePickedAudio(this, uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handleIncomingIntent(intent)
+        setContent {
+            MaterialTheme {
+                DictationMainScreen(
+                    tab = selectedTab.intValue,
+                    onTabChange = { selectedTab.intValue = it },
+                    onStartOrStop = { requestMicAndToggle() },
+                    onPickAudio = { audioPickerLauncher.launch("audio/*") },
+                    showCommands = showCommands.value,
+                    onDismissCommands = {
+                        showCommands.value = false
+                        DictationController.clearCommandsDialog()
+                    },
+                    onShowCommands = { showCommands.value = true },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.hasExtra("tab")) selectedTab.intValue = intent.getIntExtra("tab", 0).coerceIn(0, 4)
+        if (intent.getBooleanExtra("show_commands", false)) showCommands.value = true
+        if (intent.getBooleanExtra("pick_audio", false)) audioPickerLauncher.launch("audio/*")
+    }
+
+    private fun requestMicAndToggle() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            DictationController.toggleDictation(this)
+        }
+    }
+}
+
+@Composable
+private fun DictationMainScreen(
+    tab: Int,
+    onTabChange: (Int) -> Unit,
+    onStartOrStop: () -> Unit,
+    onPickAudio: () -> Unit,
+    showCommands: Boolean,
+    onDismissCommands: () -> Unit,
+    onShowCommands: () -> Unit,
+) {
+    val context = LocalContext.current
+    val balanceReport by DictationController.balanceReport.collectAsState()
+    val commandsText by DictationController.commandsDialogText.collectAsState()
+    val tabs = listOf("Главная", "Настройки", "История", "Диагностика", "Обновления")
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding()
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            ScrollableTabRow(selectedTabIndex = tab) {
+                tabs.forEachIndexed { idx, title ->
+                    Tab(
+                        selected = tab == idx,
+                        onClick = { onTabChange(idx) },
+                        text = { Text(title) },
+                    )
+                }
+            }
+            when (tab) {
+                0 -> HomeTab(onStartOrStop, onPickAudio, onShowCommands, onOpenSettings = { onTabChange(1) })
+                1 -> SettingsTab(onShowCommands)
+                2 -> HistoryTab()
+                3 -> DiagnosticsTab()
+                else -> UpdatesTab()
+            }
+        }
+    }
+
+    if (balanceReport.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { DictationController.clearBalanceReport() },
+            title = { Text("Баланс ElevenLabs") },
+            text = { Text(balanceReport) },
+            confirmButton = {
+                TextButton(onClick = { DictationController.clearBalanceReport() }) { Text("Закрыть") }
+            }
+        )
+    }
+
+    if (showCommands || commandsText.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onDismissCommands,
+            title = { Text("Голосовые команды") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(VoiceCommandProcessor.COMMANDS_HELP)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    TtsHelper.speak("Открыт список голосовых команд")
+                    onDismissCommands()
+                }) { Text("Закрыть") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HomeTab(
+    onStartOrStop: () -> Unit,
+    onPickAudio: () -> Unit,
+    onShowCommands: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val settings by PrefsStore.settings.collectAsState()
+    val uiState by DictationController.state.collectAsState()
+    val status by DictationController.statusMessage.collectAsState()
+    val lastText by DictationController.lastTranscript.collectAsState()
+    val a11yConnected by DictationAccessibilityService.connected.collectAsState()
+    val tinyState by TinyAsrModels.state.collectAsState()
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Диктовка Gemini TJ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            text = status,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Активная модель: ${settings.transcribeModel}", fontWeight = FontWeight.SemiBold)
+                Text("Обработка текста: ${if (settings.useAi) settings.geminiModel else "выкл (обычный режим)"}")
+                Text(
+                    if (a11yConnected) "Служба спецвозможностей: включена"
+                    else "Служба спецвозможностей: выключена (нужна для вставки в поля)"
+                )
+                if (!a11yConnected) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Включить в спецвозможностях") }
+                }
+            }
+        }
+
+        if (Defaults.isTinyAsr(settings.transcribeModel) && !tinyState.allReady) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Пакеты TinyASR не полностью скачаны")
+                    Button(onClick = { TinyAsrModels.downloadMissing() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Скачать пакеты TinyASR")
+                    }
+                    if (tinyState.downloading) {
+                        LinearProgressIndicator(progress = { tinyState.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text(tinyState.statusText)
+                    }
+                }
+            }
+        }
+
+        Button(
+            onClick = onStartOrStop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .semantics {
+                    contentDescription = if (uiState == DictationUiState.RECORDING) "Остановить диктовку" else "Начать диктовку"
+                },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (uiState == DictationUiState.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
+        ) {
+            Text(
+                when (uiState) {
+                    DictationUiState.RECORDING -> "■ Остановить запись"
+                    DictationUiState.PROCESSING -> "Обработка..."
+                    DictationUiState.IDLE -> "● Начать диктовку"
+                },
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { DictationController.retryLastRecording(context) }, modifier = Modifier.weight(1f)) {
+                Text("Повторить")
+            }
+            OutlinedButton(onClick = onPickAudio, modifier = Modifier.weight(1f)) {
+                Text("Открыть файл")
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { DictationController.measureNoise() }, modifier = Modifier.weight(1f)) {
+                Text("Уровень шума")
+            }
+            OutlinedButton(onClick = onShowCommands, modifier = Modifier.weight(1f)) {
+                Text("Команды")
+            }
+        }
+        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+            Text("Настройки моделей и ключей")
+        }
+
+        if (lastText.isNotBlank()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Последний результат", fontWeight = FontWeight.SemiBold)
+                    Text(lastText)
+                    OutlinedButton(onClick = {
+                        DictationController.copyToClipboard(context, lastText)
+                        TtsHelper.speak("Скопировано")
+                    }) { Text("Копировать") }
+                }
+            }
+        }
+        Text(
+            "Совет для Jieshuo и TalkBack: назначьте на жест запуск приложения «Старт диктовки TJ» — запись будет включаться и останавливаться мгновенно без открытия этого окна.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun SettingsTab(onShowCommands: () -> Unit) {
+    val context = LocalContext.current
+    val s by PrefsStore.settings.collectAsState()
+    val tinyState by TinyAsrModels.state.collectAsState()
+    var manageTarget by remember { mutableStateOf<String?>(null) }
+    var showKeysDialog by remember { mutableStateOf(false) }
+
+    val engine = Defaults.engineOf(s.transcribeModel)
+    val isTinyAsr = engine == EngineKind.TINYASR
+    val isEleven = engine == EngineKind.ELEVENLABS_LIVE || engine == EngineKind.ELEVENLABS_BATCH
+    val isLive = Defaults.isStreaming(s.transcribeModel)
+    val isTranscribeLive = engine == EngineKind.GEMINI_LIVE && s.transcribeModel.lowercase().contains("transcribe")
+    val supportsThinking = engine == EngineKind.GEMINI_LIVE && !isTranscribeLive && s.transcribeModel.lowercase() != "gemini-3.8-live"
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Настройки", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+        // API key Gemini
+        OutlinedTextField(
+            value = s.apiKey,
+            onValueChange = { v -> PrefsStore.update { it.copy(apiKey = v) } },
+            label = { Text("API-ключ Gemini") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { showKeysDialog = true }, modifier = Modifier.weight(1f)) {
+                Text("Список ключей (${s.apiKeysList.size})")
+            }
+            OutlinedButton(onClick = {
+                val r = PrefsStore.rotateGeminiKey()
+                TtsHelper.speak(if (r == null) "Список ключей пуст" else "Применён ключ ${r.first}")
+            }, modifier = Modifier.weight(1f)) {
+                Text("Сменить ключ")
+            }
+        }
+
+        CheckRow("Использовать обработку ИИ", s.useAi) { v -> PrefsStore.update { it.copy(useAi = v) } }
+        CheckRow("Режим транскрипции (запись голоса)", s.recordTranscribe) { v -> PrefsStore.update { it.copy(recordTranscribe = v) } }
+        CheckRow("Дополнительная обработка после транскрипции", s.dopApi) { v -> PrefsStore.update { it.copy(dopApi = v) } }
+        CheckRow("Автоостановка при тишине", s.autoStopOnSilence) { v -> PrefsStore.update { it.copy(autoStopOnSilence = v) } }
+
+        ChoiceRow(
+            label = "Период тишины",
+            current = "${s.silenceMs / 1000.0} сек",
+            options = Defaults.SILENCE_MS_OPTIONS.map { "${it / 1000.0} сек" to it },
+        ) { v -> PrefsStore.update { it.copy(silenceMs = v) } }
+
+        ChoiceRow(
+            label = "Порог уровня шума",
+            current = "${s.silenceThreshold}",
+            options = Defaults.NOISE_THRESHOLD_OPTIONS.map { "$it" to it },
+        ) { v -> PrefsStore.update { it.copy(silenceThreshold = v) } }
+
+        HorizontalDivider()
+
+        ChoiceRow(
+            label = "Модель для обработки текста",
+            current = s.geminiModel,
+            options = s.textModels.map { it to it },
+        ) { v -> PrefsStore.update { it.copy(geminiModel = v) } }
+        OutlinedButton(onClick = { manageTarget = "text_models" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Управлять списком текстовых моделей")
+        }
+        CheckRow("Автовыбор текстовой модели при ошибке", s.autoModelSwitch) { v -> PrefsStore.update { it.copy(autoModelSwitch = v) } }
+
+        HorizontalDivider()
+
+        ChoiceRow(
+            label = "Модель для транскрипции",
+            current = s.transcribeModel,
+            options = s.transcribeModels.map { it to it },
+        ) { v -> PrefsStore.update { it.copy(transcribeModel = v) } }
+        OutlinedButton(onClick = { manageTarget = "transcribe_models" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Управлять списком моделей транскрипции")
+        }
+
+        // TinyASR section
+        if (isTinyAsr) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TinyASR офлайн (Rust ARM64)", fontWeight = FontWeight.SemiBold)
+                    Text(tinyState.statusText, style = MaterialTheme.typography.bodySmall)
+                    if (tinyState.downloading) {
+                        LinearProgressIndicator(progress = { tinyState.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { TinyAsrModels.downloadMissing() },
+                            enabled = !tinyState.downloading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Скачать пакеты") }
+                        OutlinedButton(
+                            onClick = { TinyAsrModels.deleteDownloadedLanguages() },
+                            enabled = !tinyState.downloading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Удалить языки") }
+                    }
+                }
+            }
+        }
+
+        // Live Thinking
+        if (supportsThinking) {
+            ChoiceRow(
+                label = "Уровень мышления Live",
+                current = LiveThinkingLevel.entries.find { it.value == s.liveThinkingLevel }?.label ?: s.liveThinkingLevel,
+                options = LiveThinkingLevel.entries.map { it.label to it.value },
+            ) { v -> PrefsStore.update { it.copy(liveThinkingLevel = v) } }
+        }
+
+        // Gemini Transcribe SMART
+        if (isTranscribeLive) {
+            CheckRow("Умная транскрипция SMART", s.transcribeSmartMode) { v -> PrefsStore.update { it.copy(transcribeSmartMode = v) } }
+            OutlinedTextField(
+                value = s.transcribeCustomVocab,
+                onValueChange = { v -> PrefsStore.update { it.copy(transcribeCustomVocab = v) } },
+                label = { Text("Словарь терминов (через запятую)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // ElevenLabs
+        if (isEleven) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = s.elevenLabsKey,
+                        onValueChange = { v -> PrefsStore.update { it.copy(elevenLabsKey = v) } },
+                        label = { Text("API-ключ ElevenLabs (sk_...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    CheckRow("Умная чистка transcript_edit", s.elevenSmartEdit) { v -> PrefsStore.update { it.copy(elevenSmartEdit = v) } }
+                    OutlinedButton(onClick = { DictationController.checkElevenLabsBalance() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Проверить баланс ElevenLabs")
+                    }
+                }
+            }
+        }
+
+        // Live common
+        if (isLive) {
+            ChoiceRow(
+                label = "Язык распознавания Live",
+                current = LiveLangMode.entries.find { it.value == s.liveLangMode }?.label ?: s.liveLangMode,
+                options = LiveLangMode.entries.map { it.label to it.value },
+            ) { v -> PrefsStore.update { it.copy(liveLangMode = v) } }
+            CheckRow("Микрофон VOICE_RECOGNITION", s.voiceRecSource) { v -> PrefsStore.update { it.copy(voiceRecSource = v) } }
+            CheckRow("Эхоподавление (AcousticEchoCanceler)", s.liveAecEnabled) { v -> PrefsStore.update { it.copy(liveAecEnabled = v) } }
+            CheckRow("Потоковый черновик в редакторе", s.liveRealtimeInsert) { v -> PrefsStore.update { it.copy(liveRealtimeInsert = v) } }
+            ChoiceRow(
+                label = "Усиление микрофона",
+                current = MicGainMode.entries.find { it.value == s.liveMicGainMode }?.label ?: s.liveMicGainMode,
+                options = MicGainMode.entries.map { it.label to it.value },
+            ) { v -> PrefsStore.update { it.copy(liveMicGainMode = v) } }
+        }
+
+        HorizontalDivider()
+
+        ChoiceRow(
+            label = "Язык перевода",
+            current = s.selectedLanguage,
+            options = s.languagesOrder.map { it to it },
+        ) { v -> PrefsStore.promoteLanguage(v) }
+        CheckRow("Включить перевод", s.enableTranslation) { v -> PrefsStore.update { it.copy(enableTranslation = v) } }
+        CheckRow("Добавлять смайлики", s.addEmojis) { v -> PrefsStore.update { it.copy(addEmojis = v) } }
+        ChoiceRow(
+            label = "Тип смайликов",
+            current = s.emojiMode,
+            options = Defaults.EMOJI_MODES.map { it to it },
+        ) { v -> PrefsStore.update { it.copy(emojiMode = v) } }
+
+        HorizontalDivider()
+
+        CheckRow("Определять подсказку в поле", s.detectHints) { v -> PrefsStore.update { it.copy(detectHints = v) } }
+        CheckRow("Перемещать курсор в конец", s.forceCursorEnd) { v -> PrefsStore.update { it.copy(forceCursorEnd = v) } }
+        OutlinedButton(onClick = { manageTarget = "hints" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Управлять списком подсказок")
+        }
+        OutlinedTextField(
+            value = s.endSymbols,
+            onValueChange = { v -> PrefsStore.update { it.copy(endSymbols = v) } },
+            label = { Text("Символы в конце (без ИИ)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = s.aiEndSymbols,
+            onValueChange = { v -> PrefsStore.update { it.copy(aiEndSymbols = v) } },
+            label = { Text("Символы в конце (с ИИ)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        CheckRow("Режим чата (ответ от нейросети)", s.chatMode) { v -> PrefsStore.update { it.copy(chatMode = v) } }
+        CheckRow("Подробные ответы от нейросети", s.detailedAnswers) { v -> PrefsStore.update { it.copy(detailedAnswers = v) } }
+        CheckRow("Только строчные буквы (без ИИ)", s.lowerCaseSend) { v -> PrefsStore.update { it.copy(lowerCaseSend = v) } }
+        CheckRow("Режим фокуса", s.focusMode) { v -> PrefsStore.update { it.copy(focusMode = v) } }
+        CheckRow("Звуковые щелчки", s.soundEnabled) { v -> PrefsStore.update { it.copy(soundEnabled = v) } }
+        CheckRow("Вибрация", s.vibrationEnabled) { v -> PrefsStore.update { it.copy(vibrationEnabled = v) } }
+        ChoiceRow(
+            label = "Громкость щелчков",
+            current = if (s.soundVolume == 0) "без звука" else "${s.soundVolume}%",
+            options = Defaults.VOLUME_OPTIONS.map { (if (it == 0) "без звука" else "$it%") to it },
+        ) { v -> PrefsStore.update { it.copy(soundVolume = v) } }
+        CheckRow("Автоматическая отправка сообщений", s.autoSend) { v -> PrefsStore.update { it.copy(autoSend = v) } }
+        CheckRow("Показывать ошибки сервера", s.showServerErrors) { v -> PrefsStore.update { it.copy(showServerErrors = v) } }
+        ChoiceRow(
+            label = "Таймаут запроса",
+            current = "${s.timeoutMs / 1000} с",
+            options = Defaults.TIMEOUT_OPTIONS.map { "${it / 1000} с" to it },
+        ) { v -> PrefsStore.update { it.copy(timeoutMs = v) } }
+
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = onShowCommands, modifier = Modifier.fillMaxWidth()) {
+            Text("Список голосовых команд")
+        }
+        OutlinedButton(
+            onClick = {
+                PrefsStore.resetAll()
+                TtsHelper.speak("Все настройки сброшены")
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Сбросить все настройки") }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    if (showKeysDialog) {
+        var keysText by remember(s.apiKeysList) { mutableStateOf(s.apiKeysList.joinToString("\n")) }
+        AlertDialog(
+            onDismissRequest = { showKeysDialog = false },
+            title = { Text("Ключи Gemini (по одному на строку)") },
+            text = {
+                OutlinedTextField(
+                    value = keysText,
+                    onValueChange = { keysText = it },
+                    modifier = Modifier.fillMaxWidth().height(160.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val list = keysText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    PrefsStore.update { it.copy(apiKeysList = list, apiKey = it.apiKey.ifBlank { list.firstOrNull().orEmpty() }) }
+                    showKeysDialog = false
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { showKeysDialog = false }) { Text("Отмена") } }
+        )
+    }
+
+    when (manageTarget) {
+        "text_models" -> ManageListDialog(
+            title = "Текстовые модели",
+            items = s.textModels,
+            defaults = Defaults.TEXT_MODELS,
+            onSave = { list -> PrefsStore.update { it.copy(textModels = list) } },
+            onDismiss = { manageTarget = null },
+        )
+        "transcribe_models" -> ManageListDialog(
+            title = "Модели транскрипции",
+            items = s.transcribeModels,
+            defaults = Defaults.TRANSCRIBE_MODELS,
+            onSave = { list -> PrefsStore.update { it.copy(transcribeModels = list) } },
+            onDismiss = { manageTarget = null },
+        )
+        "hints" -> ManageListDialog(
+            title = "Подсказки текстового поля",
+            items = s.hints,
+            defaults = Defaults.HINTS,
+            onSave = { list -> PrefsStore.update { it.copy(hints = list) } },
+            onDismiss = { manageTarget = null },
+        )
+    }
+}
+
+@Composable
+private fun HistoryTab() {
+    val context = LocalContext.current
+    val items by PrefsStore.history.collectAsState()
+    var playingId by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player?.stop(); player?.release() }
+            player = null
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("История (${items.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (items.isNotEmpty()) {
+                TextButton(onClick = { PrefsStore.clearHistory() }) { Text("Очистить") }
+            }
+        }
+        if (items.isEmpty()) {
+            Text("Сохранённых записей пока нет.")
+        }
+        items.forEach { item ->
+            HistoryRow(
+                item = item,
+                isPlaying = playingId == item.id,
+                onPlayToggle = {
+                    runCatching { player?.stop(); player?.release() }
+                    player = null
+                    if (playingId == item.id) {
+                        playingId = null
+                    } else {
+                        runCatching {
+                            val mp = MediaPlayer().apply {
+                                setDataSource(item.filePath)
+                                setOnCompletionListener {
+                                    playingId = null
+                                    runCatching { release() }
+                                }
+                                prepare()
+                                start()
+                            }
+                            player = mp
+                            playingId = item.id
+                        }.onFailure { TtsHelper.speak("Не удалось воспроизвести") }
+                    }
+                },
+                onRetry = { DictationController.replayHistoryItem(context, item) },
+                onShare = { AudioUtils.shareAudioFile(context, File(item.filePath)) },
+                onDelete = { PrefsStore.deleteHistory(item.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    item: HistoryItem,
+    isPlaying: Boolean,
+    onPlayToggle: () -> Unit,
+    onRetry: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${item.time} (${item.durationSec} с) — ${item.model}", fontWeight = FontWeight.SemiBold)
+            Text(item.preview)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onPlayToggle, modifier = Modifier.weight(1f)) {
+                    Text(if (isPlaying) "■ Стоп" else "▶ Слушать")
+                }
+                OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Повтор") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) { Text("Поделиться") }
+                TextButton(onClick = onDelete, modifier = Modifier.weight(1f)) { Text("Удалить") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsTab() {
+    val context = LocalContext.current
+    val report by PrefsStore.diagReport.collectAsState()
+    val shortReport by PrefsStore.diagShort.collectAsState()
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Диагностика", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            report.ifBlank { "Данных пока нет. Сделайте хотя бы одну диктовку, чтобы увидеть статистику TinyASR / Gemini Live / ElevenLabs." },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { TtsHelper.speak(shortReport.ifBlank { "Данных диагностики пока нет" }) },
+                modifier = Modifier.weight(1f),
+            ) { Text("Озвучить") }
+            OutlinedButton(
+                onClick = {
+                    DictationController.copyToClipboard(context, report)
+                    TtsHelper.speak("Диагностика скопирована")
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Копировать") }
+        }
+    }
+}
+
+@Composable
+private fun UpdatesTab() {
+    val context = LocalContext.current
+    val state by Updates.state.collectAsState()
+
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Обновления приложения", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Текущая версия: ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})")
+
+        when (val st = state) {
+            UpdateState.Idle -> Text("Нажмите «Проверить обновления».")
+            UpdateState.Checking -> {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text("Проверка обновлений...")
+            }
+            is UpdateState.UpToDate -> Text("Установлена последняя версия (${st.versionName}).")
+            is UpdateState.Available -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Доступна версия ${st.info.versionName}", fontWeight = FontWeight.Bold)
+                        Text(st.info.notes())
+                        Button(onClick = { Updates.download(context, st.info) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Скачать и установить")
+                        }
+                    }
+                }
+            }
+            is UpdateState.Downloading -> {
+                val label = when (st.stage) {
+                    UpdateStage.PREPARING -> "Подготовка..."
+                    UpdateStage.DOWNLOADING -> "Скачивание: ${st.percent.coerceAtLeast(0)}%"
+                    UpdateStage.VERIFYING -> "Проверка SHA-256 и подписи..."
+                    UpdateStage.WAITING -> "Ожидание разрешения..."
+                }
+                Text(label, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (st.percent >= 0) LinearProgressIndicator(progress = { st.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { Updates.cancelDownload() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Отмена")
+                }
+            }
+            is UpdateState.Installing -> Text("Запуск установщика Android...")
+            is UpdateState.Installed -> Text("Обновление ${st.versionName} установлено.")
+            is UpdateState.Failed -> Text("Ошибка (${st.reason}). Попробуйте ещё раз.")
+        }
+
+        Button(
+            onClick = { Updates.checkAsync(context, manual = true) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Проверить обновления") }
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onChange)
+        Text(label, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun <T> ChoiceRow(
+    label: String,
+    current: String,
+    options: List<Pair<String, T>>,
+    onPick: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(current)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (title, value) ->
+                DropdownMenuItem(
+                    text = { Text(title) },
+                    onClick = {
+                        expanded = false
+                        onPick(value)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManageListDialog(
+    title: String,
+    items: List<String>,
+    defaults: List<String>,
+    onSave: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newName by remember { mutableStateOf("") }
+    var list by remember(items) { mutableStateOf(items.toMutableList()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Новое имя") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = {
+                        val t = newName.trim()
+                        if (t.isNotEmpty() && !list.contains(t)) {
+                            list = (list + t).toMutableList()
+                            onSave(list)
+                            newName = ""
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Добавить") }
+                    OutlinedButton(onClick = {
+                        list = defaults.toMutableList()
+                        onSave(list)
+                    }, modifier = Modifier.weight(1f)) { Text("Сброс") }
+                }
+                list.forEachIndexed { idx, name ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("${idx + 1}. $name", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = {
+                            if (idx > 0) {
+                                val m = list.toMutableList()
+                                m[idx] = m[idx - 1].also { m[idx - 1] = m[idx] }
+                                list = m; onSave(list)
+                            }
+                        }) { Text("↑") }
+                        TextButton(onClick = {
+                            if (idx < list.lastIndex) {
+                                val m = list.toMutableList()
+                                m[idx] = m[idx + 1].also { m[idx + 1] = m[idx] }
+                                list = m; onSave(list)
+                            }
+                        }) { Text("↓") }
+                        TextButton(onClick = {
+                            if (list.size > 1) {
+                                list = list.filterIndexed { i, _ -> i != idx }.toMutableList()
+                                onSave(list)
+                            }
+                        }) { Text("✕") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
+    )
+}

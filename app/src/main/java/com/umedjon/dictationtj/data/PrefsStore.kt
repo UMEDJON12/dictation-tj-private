@@ -1,0 +1,268 @@
+package com.umedjon.dictationtj.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object PrefsStore {
+    private const val PREFS_NAME = "dictation_tj_prefs"
+    private const val MAX_HISTORY = 10
+
+    private lateinit var appContext: Context
+    private lateinit var prefs: SharedPreferences
+
+    private val _settings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
+    val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
+
+    private val _diagReport = MutableStateFlow("")
+    val diagReport: StateFlow<String> = _diagReport.asStateFlow()
+
+    private val _diagShort = MutableStateFlow("")
+    val diagShort: StateFlow<String> = _diagShort.asStateFlow()
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        _settings.value = loadSettings()
+        _history.value = loadHistory()
+        _diagReport.value = prefs.getString("last_diag_report", "").orEmpty()
+        _diagShort.value = prefs.getString("last_diag_short", "").orEmpty()
+    }
+
+    fun historyDir(): File = File(appContext.filesDir, "history").apply { mkdirs() }
+
+    private fun splitPipe(raw: String?, fallback: List<String>): List<String> {
+        if (raw.isNullOrBlank()) return fallback
+        val list = raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        return if (list.isEmpty()) fallback else list
+    }
+
+    private fun loadSettings(): AppSettings {
+        val textModels = splitPipe(prefs.getString("model_list", null), Defaults.TEXT_MODELS)
+        val transModels = splitPipe(prefs.getString("model_list2", null), Defaults.TRANSCRIBE_MODELS)
+        val hints = splitPipe(prefs.getString("hint_list", null), Defaults.HINTS)
+        val langs = splitPipe(prefs.getString("languages_order", null), Defaults.LANGUAGES)
+        val keys = prefs.getString("api_keys_list", "").orEmpty()
+            .lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return AppSettings(
+            apiKey = prefs.getString("api_key", "").orEmpty().trim(),
+            apiKeysList = keys,
+            elevenLabsKey = prefs.getString("elevenlabs_api_key", "").orEmpty().trim(),
+            geminiModel = prefs.getString("gemini_model", textModels.first()).orEmpty().ifBlank { textModels.first() },
+            transcribeModel = prefs.getString("gemini_model2", "tinyasr-auto").orEmpty().ifBlank { "tinyasr-auto" },
+            textModels = textModels,
+            transcribeModels = transModels,
+            hints = hints,
+            useAi = prefs.getBoolean("use_ai", true),
+            recordTranscribe = prefs.getBoolean("record_transcribe", true),
+            dopApi = prefs.getBoolean("ch_dopapi", false),
+            detectHints = prefs.getBoolean("ch_hints", false),
+            forceCursorEnd = prefs.getBoolean("ch_cursor", false),
+            autoStopOnSilence = prefs.getBoolean("ch_auto", false),
+            silenceMs = prefs.getInt("silence_ms", 2000),
+            silenceThreshold = prefs.getInt("silence_threshold", 2500),
+            autoModelSwitch = prefs.getBoolean("auto_model_switch", true),
+            enableTranslation = prefs.getBoolean("enable_translation", false),
+            selectedLanguage = prefs.getString("selected_language", "русский").orEmpty().ifBlank { "русский" },
+            languagesOrder = langs,
+            addEmojis = prefs.getBoolean("add_emojis", false),
+            emojiMode = prefs.getString("emoji_mode", "Обычные").orEmpty().ifBlank { "Обычные" },
+            endSymbols = prefs.getString("end_symbols", "").orEmpty(),
+            aiEndSymbols = prefs.getString("ai_end_symbols", "").orEmpty(),
+            chatMode = prefs.getBoolean("chat_mode", false),
+            detailedAnswers = prefs.getBoolean("detailed_answers", false),
+            focusMode = prefs.getBoolean("focus_mode", false),
+            soundEnabled = prefs.getBoolean("sound_enabled", true),
+            vibrationEnabled = prefs.getBoolean("vibration_enabled", true),
+            soundVolume = prefs.getInt("sound_val", 80),
+            autoSend = prefs.getBoolean("auto_send", false),
+            showServerErrors = prefs.getBoolean("show_server_errors", false),
+            timeoutMs = prefs.getLong("timeout_ms", 15000L).coerceIn(5000L, 90000L),
+            lowerCaseSend = prefs.getBoolean("registr_send", false),
+            liveThinkingLevel = prefs.getString("live_thinking_level", "AUTO").orEmpty().ifBlank { "AUTO" },
+            liveLangMode = prefs.getString("live_lang_mode", "TG_RU").orEmpty().ifBlank { "TG_RU" },
+            voiceRecSource = prefs.getBoolean("voice_rec_source", false),
+            liveAecEnabled = prefs.getBoolean("live_aec_enabled", false),
+            liveRealtimeInsert = prefs.getBoolean("live_realtime_insert", true),
+            liveMicGainMode = prefs.getString("live_mic_gain_mode", "1.0").orEmpty().ifBlank { "1.0" },
+            transcribeSmartMode = prefs.getBoolean("transcribe_smart_mode", true),
+            transcribeCustomVocab = prefs.getString("transcribe_custom_vocab", "").orEmpty(),
+            elevenSmartEdit = prefs.getBoolean("elevenlabs_smart_edit", true),
+            tinyAsrLastLang = prefs.getString("tinyasr_last_lang", "tg").orEmpty().ifBlank { "tg" },
+            lastAudioDir = prefs.getString("last_audio_dir", "").orEmpty(),
+        )
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        prefs.edit()
+            .putString("api_key", next.apiKey.trim())
+            .putString("api_keys_list", next.apiKeysList.joinToString("\n"))
+            .putString("elevenlabs_api_key", next.elevenLabsKey.trim())
+            .putString("gemini_model", next.geminiModel)
+            .putString("gemini_model2", next.transcribeModel)
+            .putString("model_list", next.textModels.joinToString("|"))
+            .putString("model_list2", next.transcribeModels.joinToString("|"))
+            .putString("hint_list", next.hints.joinToString("|"))
+            .putString("languages_order", next.languagesOrder.joinToString("|"))
+            .putBoolean("use_ai", next.useAi)
+            .putBoolean("record_transcribe", next.recordTranscribe)
+            .putBoolean("ch_dopapi", next.dopApi)
+            .putBoolean("ch_hints", next.detectHints)
+            .putBoolean("ch_cursor", next.forceCursorEnd)
+            .putBoolean("ch_auto", next.autoStopOnSilence)
+            .putInt("silence_ms", next.silenceMs)
+            .putInt("silence_threshold", next.silenceThreshold)
+            .putBoolean("auto_model_switch", next.autoModelSwitch)
+            .putBoolean("enable_translation", next.enableTranslation)
+            .putString("selected_language", next.selectedLanguage)
+            .putBoolean("add_emojis", next.addEmojis)
+            .putString("emoji_mode", next.emojiMode)
+            .putString("end_symbols", next.endSymbols)
+            .putString("ai_end_symbols", next.aiEndSymbols)
+            .putBoolean("chat_mode", next.chatMode)
+            .putBoolean("detailed_answers", next.detailedAnswers)
+            .putBoolean("focus_mode", next.focusMode)
+            .putBoolean("sound_enabled", next.soundEnabled)
+            .putBoolean("vibration_enabled", next.vibrationEnabled)
+            .putInt("sound_val", next.soundVolume)
+            .putBoolean("auto_send", next.autoSend)
+            .putBoolean("show_server_errors", next.showServerErrors)
+            .putLong("timeout_ms", next.timeoutMs)
+            .putBoolean("registr_send", next.lowerCaseSend)
+            .putString("live_thinking_level", next.liveThinkingLevel)
+            .putString("live_lang_mode", next.liveLangMode)
+            .putBoolean("voice_rec_source", next.voiceRecSource)
+            .putBoolean("live_aec_enabled", next.liveAecEnabled)
+            .putBoolean("live_realtime_insert", next.liveRealtimeInsert)
+            .putString("live_mic_gain_mode", next.liveMicGainMode)
+            .putBoolean("transcribe_smart_mode", next.transcribeSmartMode)
+            .putString("transcribe_custom_vocab", next.transcribeCustomVocab)
+            .putBoolean("elevenlabs_smart_edit", next.elevenSmartEdit)
+            .putString("tinyasr_last_lang", next.tinyAsrLastLang)
+            .putString("last_audio_dir", next.lastAudioDir)
+            .apply()
+    }
+
+    fun promoteLanguage(lang: String) {
+        update { s ->
+            val list = s.languagesOrder.toMutableList()
+            list.remove(lang)
+            list.add(0, lang)
+            s.copy(selectedLanguage = lang, languagesOrder = list)
+        }
+    }
+
+    fun rotateGeminiKey(): Pair<Int, String>? {
+        val s = _settings.value
+        val keys = s.apiKeysList.filter { it.isNotBlank() }
+        if (keys.isEmpty()) return null
+        val curIdx = keys.indexOf(s.apiKey)
+        val nextIdx = if (curIdx >= 0 && curIdx + 1 < keys.size) curIdx + 1 else 0
+        val nextKey = keys[nextIdx]
+        update { it.copy(apiKey = nextKey) }
+        return (nextIdx + 1) to nextKey
+    }
+
+    fun resetAll() {
+        prefs.edit().clear().apply()
+        _settings.value = loadSettings()
+        _diagReport.value = ""
+        _diagShort.value = ""
+    }
+
+    fun saveDiagnostics(report: String, shortReport: String) {
+        _diagReport.value = report
+        _diagShort.value = shortReport
+        prefs.edit()
+            .putString("last_diag_report", report)
+            .putString("last_diag_short", shortReport)
+            .apply()
+    }
+
+    private fun loadHistory(): List<HistoryItem> {
+        val raw = prefs.getString("history_meta", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val path = o.optString("file")
+                    if (path.isNotBlank() && File(path).exists()) {
+                        add(
+                            HistoryItem(
+                                id = o.optString("id"),
+                                filePath = path,
+                                time = o.optString("time"),
+                                durationSec = o.optString("sec"),
+                                preview = o.optString("preview"),
+                                model = o.optString("model"),
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistHistory(list: List<HistoryItem>) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("file", item.filePath)
+                    .put("time", item.time)
+                    .put("sec", item.durationSec)
+                    .put("preview", item.preview)
+                    .put("model", item.model)
+            )
+        }
+        prefs.edit().putString("history_meta", arr.toString()).apply()
+        _history.value = list
+    }
+
+    fun addHistory(wavFile: File, durationMs: Long, previewText: String, model: String): HistoryItem {
+        val id = System.currentTimeMillis().toString()
+        val time = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date())
+        val sec = String.format(Locale.US, "%.1f", durationMs / 1000.0)
+        val trimmed = previewText.trim()
+        val prev = when {
+            trimmed.isEmpty() -> "[нет текста]"
+            trimmed.length > 60 -> trimmed.take(60) + "..."
+            else -> trimmed
+        }
+        val item = HistoryItem(id, wavFile.absolutePath, time, sec, prev, model)
+        val updated = (listOf(item) + _history.value).toMutableList()
+        while (updated.size > MAX_HISTORY) {
+            val removed = updated.removeAt(updated.lastIndex)
+            runCatching { File(removed.filePath).delete() }
+        }
+        persistHistory(updated)
+        return item
+    }
+
+    fun deleteHistory(id: String) {
+        val cur = _history.value
+        val target = cur.find { it.id == id }
+        if (target != null) runCatching { File(target.filePath).delete() }
+        persistHistory(cur.filterNot { it.id == id })
+    }
+
+    fun clearHistory() {
+        for (item in _history.value) runCatching { File(item.filePath).delete() }
+        persistHistory(emptyList())
+    }
+}

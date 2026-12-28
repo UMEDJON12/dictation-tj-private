@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Диктовка Gemini TJ</string>
+    <string name="app_name_settings">Танзимоти Диктовка TJ</string>
+    <string name="app_name_dictate">Оғози диктовка TJ</string>
+    <string name="accessibility_description">Матни гуфташударо ба майдони фаъоли воридкунӣ тавассути TinyASR (офлайн), Gemini Live/Batch ва ElevenLabs ворид мекунад. Бо Jieshuo ва TalkBack кор мекунад.</string>
+    <string name="notif_channel_dictation">Диктовка</string>
+    <string name="notif_channel_updates">Навсозиҳои барнома</string>
+    <string name="notif_recording">Сабти овоз идома дорад...</string>
+    <string name="notif_processing">Коркарди овоз...</string>
+    <string name="notif_update_downloading">Боргирии навсозӣ %1$s</string>
+    <string name="notif_update_verify">Санҷиши имзо ва SHA-256...</string>
+    <string name="notif_update_permission">Иҷозати насб лозим аст</string>
+    <string name="notif_update_percent">Боргирӣ %1$d%%</string>
+    <string name="cancel">Бекор</string>
+</resources>

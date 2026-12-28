@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Диктовка Gemini TJ</string>
+    <string name="app_name_settings">Настройки Диктовки TJ</string>
+    <string name="app_name_dictate">Старт диктовки TJ</string>
+    <string name="accessibility_description">Вставляет, читает и редактирует продиктованный текст в активном поле ввода через TinyASR (офлайн), Gemini Live/Batch и ElevenLabs. Работает с Jieshuo и TalkBack.</string>
+    <string name="notif_channel_dictation">Диктовка</string>
+    <string name="notif_channel_updates">Обновления приложения</string>
+    <string name="notif_recording">Идёт запись речи...</string>
+    <string name="notif_processing">Обработка речи...</string>
+    <string name="notif_update_downloading">Скачивание обновления %1$s</string>
+    <string name="notif_update_verify">Проверка подписи и SHA-256...</string>
+    <string name="notif_update_permission">Требуется разрешение на установку</string>
+    <string name="notif_update_percent">Загружено %1$d%%</string>
+    <string name="cancel">Отмена</string>
+</resources>
