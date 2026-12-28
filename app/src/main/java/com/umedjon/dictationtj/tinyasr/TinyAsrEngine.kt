@@ -27,6 +27,14 @@ data class TinyAsrResult(
 )
 
 object TinyAsrEngine {
+    const val LID_FINAL_MIN_PROB = 0.05f
+    val LID_STREAMING_CHECKS = listOf(
+        1.0 to 0.30f,
+        2.0 to 0.22f,
+        3.5 to 0.16f,
+        6.0 to 0.12f,
+    )
+
     private val lock = Any()
     private var mTg = 0L
     private var mEnRu = 0L
@@ -173,7 +181,7 @@ object TinyAsrEngine {
         }
         recBuffer.clear()
         val finishMs = System.currentTimeMillis() - t0
-        if (detectedLang in listOf("tg", "ru", "en") && detectedProb >= 0.45f) {
+        if (detectedLang in listOf("tg", "ru", "en") && detectedProb >= LID_FINAL_MIN_PROB) {
             PrefsStore.update { it.copy(tinyAsrLastLang = detectedLang) }
         }
         return TinyAsrResult(
@@ -238,7 +246,7 @@ object TinyAsrEngine {
         val words = parseWords(runCatching { JSONArray(wordsJson) }.getOrNull())
         val text = joinWords(words).trim()
         val finMs = System.currentTimeMillis() - t0
-        if (detLang in listOf("tg", "ru", "en") && detProb >= 0.45f) {
+        if (detLang in listOf("tg", "ru", "en") && detProb >= LID_FINAL_MIN_PROB) {
             PrefsStore.update { it.copy(tinyAsrLastLang = detLang) }
         }
         return TinyAsrResult(
@@ -272,20 +280,27 @@ object TinyAsrEngine {
     fun mapDetectedLang(rawLang: String): String =
         if (rawLang == "fa") "tg" else rawLang
 
+    fun lidMinProb(isFinal: Boolean, step: Int): Float =
+        if (isFinal) LID_FINAL_MIN_PROB
+        else LID_STREAMING_CHECKS[step.coerceIn(0, LID_STREAMING_CHECKS.lastIndex)].second
+
+    fun shouldSwitchLang(prob: Float, isFinal: Boolean, step: Int): Boolean =
+        prob >= lidMinProb(isFinal, step)
+
     private fun maybeRunLid(isFinal: Boolean): Boolean {
         if (lidHandle == 0L || lidConfirmed) return false
         if (curMode != "auto" && curMode != "ru-en") return false
         val candidates = if (curMode == "auto") "tg,fa,ru,en" else "ru,en"
         val vSec = voicedSamples / 16_000.0
-        val minP: Float
+        val usedStep: Int
         if (isFinal) {
             if (totalSamples < 8_000L || vSec < 0.35) return false
-            minP = 0.45f
+            usedStep = 0
         } else {
-            val checks = listOf(1.0 to 0.80f, 2.0 to 0.68f, 3.5 to 0.55f, 6.0 to 0.45f)
+            val checks = LID_STREAMING_CHECKS
             if (lidStep >= checks.size || vSec < checks[lidStep].first) return false
             while (lidStep + 1 < checks.size && vSec >= checks[lidStep + 1].first) lidStep++
-            minP = checks[lidStep].second
+            usedStep = lidStep
             lidStep++
         }
         val allPcm = concatChunks(30 * 16_000)
@@ -299,7 +314,7 @@ object TinyAsrEngine {
         val prob = obj.optDouble("p", 0.0).toFloat()
         detectedLang = lang
         detectedProb = prob
-        if (prob >= minP && lang.isNotBlank()) {
+        if (shouldSwitchLang(prob, isFinal, usedStep) && lang.isNotBlank()) {
             lidConfirmed = true
             if (lang != curLang) {
                 val switchedToFile = switchAndReplay(lang, isFinal)

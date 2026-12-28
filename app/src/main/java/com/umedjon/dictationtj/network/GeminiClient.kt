@@ -58,8 +58,14 @@ object GeminiClient {
         return GeminiLiveConfig("AUDIO", lvl, "v1beta", note)
     }
 
-    fun computeLiveEndWaitMs(model: String, hasFinal: Boolean, timeoutMs: Long): Long {
+    fun computeLiveEndWaitMs(
+        model: String,
+        hasFinal: Boolean,
+        timeoutMs: Long,
+        hasInterim: Boolean = false,
+    ): Long {
         if (hasFinal) return LIVE_FINAL_TAIL_MS
+        if (hasInterim) return timeoutMs.coerceIn(4_500L, 6_000L)
         val m = model.trim().lowercase()
         return if (m.contains("transcribe")) {
             timeoutMs.coerceIn(10_000L, 25_000L)
@@ -432,6 +438,7 @@ class GeminiLiveClient(
             model = settings.transcribeModel,
             hasFinal = finalSb.isNotEmpty(),
             timeoutMs = settings.timeoutMs,
+            hasInterim = longestInterim.isNotBlank(),
         )
         scheduleFinish(waitMs)
     }
@@ -462,6 +469,7 @@ class GeminiLiveClient(
                 model = settings.transcribeModel,
                 hasFinal = finalSb.isNotEmpty(),
                 timeoutMs = settings.timeoutMs,
+                hasInterim = longestInterim.isNotBlank(),
             )
             val deadline = if (finishDeadlineAt > 0L) finishDeadlineAt else endRequestedAt + waitMs
             if (now >= deadline) {

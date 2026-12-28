@@ -73,6 +73,17 @@ class DictationCoreTest {
         assertEquals(25_000L, GeminiClient.computeLiveEndWaitMs("gemini-3.5-transcribe-live", hasFinal = false, timeoutMs = 60_000L))
         assertEquals(6_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 5_000L))
         assertEquals(15_000L, GeminiClient.computeLiveEndWaitMs("gemini-4-live", hasFinal = false, timeoutMs = 30_000L))
+        val withInterim = GeminiClient.computeLiveEndWaitMs(
+            "gemini-transcribe-live-1",
+            hasFinal = false,
+            timeoutMs = 15_000L,
+            hasInterim = true,
+        )
+        assertTrue(withInterim <= 6_000L)
+        assertEquals(6_000L, withInterim)
+        assertEquals(4_500L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 2_000L, hasInterim = true))
+        assertEquals(5_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 5_000L, hasInterim = true))
+        assertEquals(130L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = true, timeoutMs = 15_000L, hasInterim = true))
     }
 
     @Test
@@ -276,6 +287,25 @@ class DictationCoreTest {
         assertEquals("ru", TinyAsrEngine.mapDetectedLang("ru"))
         assertEquals("en", TinyAsrEngine.mapDetectedLang("en"))
         assertEquals("", TinyAsrEngine.mapDetectedLang(""))
+    }
+
+    @Test
+    fun tinyAsrShouldSwitchLangMatchesThresholds() {
+        assertEquals(0.05f, TinyAsrEngine.LID_FINAL_MIN_PROB)
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.10f, isFinal = true, step = 0))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.05f, isFinal = true, step = 0))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.02f, isFinal = true, step = 0))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.049f, isFinal = true, step = 3))
+
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.30f, isFinal = false, step = 0))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.29f, isFinal = false, step = 0))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.22f, isFinal = false, step = 1))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.21f, isFinal = false, step = 1))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.16f, isFinal = false, step = 2))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.15f, isFinal = false, step = 2))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.12f, isFinal = false, step = 3))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.11f, isFinal = false, step = 3))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.12f, isFinal = false, step = 99))
     }
 
     @Test
