@@ -291,11 +291,11 @@ class DictationCoreTest {
 
     @Test
     fun tinyAsrShouldSwitchLangMatchesThresholds() {
-        assertEquals(0.05f, TinyAsrEngine.LID_FINAL_MIN_PROB)
-        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.10f, isFinal = true, step = 0))
-        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.05f, isFinal = true, step = 0))
-        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.02f, isFinal = true, step = 0))
-        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.049f, isFinal = true, step = 3))
+        assertEquals(0.005f, TinyAsrEngine.LID_FINAL_MIN_PROB)
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.02f, isFinal = true, step = 0))
+        assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.005f, isFinal = true, step = 0))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.001f, isFinal = true, step = 0))
+        assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.0049f, isFinal = true, step = 3))
 
         assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.30f, isFinal = false, step = 0))
         assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.29f, isFinal = false, step = 0))
@@ -306,6 +306,15 @@ class DictationCoreTest {
         assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.12f, isFinal = false, step = 3))
         assertFalse(TinyAsrEngine.shouldSwitchLang(prob = 0.11f, isFinal = false, step = 3))
         assertTrue(TinyAsrEngine.shouldSwitchLang(prob = 0.12f, isFinal = false, step = 99))
+    }
+
+    @Test
+    fun tinyAsrLidCandidatesMatchesLiveLangMode() {
+        assertEquals("tg,fa,ru", TinyAsrEngine.lidCandidates("auto", "TG_RU"))
+        assertEquals("tg,fa,ru,en", TinyAsrEngine.lidCandidates("auto", "TG_RU_EN"))
+        assertEquals("tg,fa,ru,en", TinyAsrEngine.lidCandidates("auto", "AUTO"))
+        assertEquals("ru,en", TinyAsrEngine.lidCandidates("ru-en", "TG_RU"))
+        assertEquals("ru,en", TinyAsrEngine.lidCandidates("ru-en", "TG_RU_EN"))
     }
 
     @Test

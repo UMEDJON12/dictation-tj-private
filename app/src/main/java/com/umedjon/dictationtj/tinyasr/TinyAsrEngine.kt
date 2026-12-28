@@ -27,7 +27,7 @@ data class TinyAsrResult(
 )
 
 object TinyAsrEngine {
-    const val LID_FINAL_MIN_PROB = 0.05f
+    const val LID_FINAL_MIN_PROB = 0.005f
     val LID_STREAMING_CHECKS = listOf(
         1.0 to 0.30f,
         2.0 to 0.22f,
@@ -44,6 +44,7 @@ object TinyAsrEngine {
 
     private var sessionHandle = 0L
     private var curMode = "auto"
+    private var curLiveLangMode = ""
     private var curLang = "tg"
     private var curModelKey = "tg"
     private var detectedLang = ""
@@ -109,6 +110,7 @@ object TinyAsrEngine {
     fun startSession(modelName: String, liveLangMode: String, lastDetectedLang: String) = synchronized(lock) {
         freeSessionLocked()
         curMode = Defaults.tinyAsrMode(modelName)
+        curLiveLangMode = liveLangMode
         ensureLoaded(curMode)
 
         committedWords.clear()
@@ -219,7 +221,15 @@ object TinyAsrEngine {
                 if (liveLangMode == "RU" || lidHandle == 0L || pcm.size < 8_000) "ru"
                 else {
                     val tl = System.currentTimeMillis()
-                    val res = runCatching { JSONObject(TinyAsrNative.detectLanguage(lidHandle, pcm.takeCap(30 * 16_000), "ru,en")) }.getOrNull()
+                    val res = runCatching {
+                        JSONObject(
+                            TinyAsrNative.detectLanguage(
+                                lidHandle,
+                                pcm.takeCap(30 * 16_000),
+                                lidCandidates(mode, liveLangMode),
+                            )
+                        )
+                    }.getOrNull()
                     lMs = System.currentTimeMillis() - tl
                     if (res != null && res.optBoolean("ok")) {
                         detLang = res.optString("lang")
@@ -231,7 +241,15 @@ object TinyAsrEngine {
             else -> {
                 val tl = System.currentTimeMillis()
                 val res = if (lidHandle != 0L && pcm.size >= 8_000) {
-                    runCatching { JSONObject(TinyAsrNative.detectLanguage(lidHandle, pcm.takeCap(30 * 16_000), "tg,fa,ru,en")) }.getOrNull()
+                    runCatching {
+                        JSONObject(
+                            TinyAsrNative.detectLanguage(
+                                lidHandle,
+                                pcm.takeCap(30 * 16_000),
+                                lidCandidates(mode, liveLangMode),
+                            )
+                        )
+                    }.getOrNull()
                 } else null
                 lMs = System.currentTimeMillis() - tl
                 if (res != null && res.optBoolean("ok")) {
@@ -280,6 +298,12 @@ object TinyAsrEngine {
     fun mapDetectedLang(rawLang: String): String =
         if (rawLang == "fa") "tg" else rawLang
 
+    fun lidCandidates(mode: String, liveLangMode: String): String = when {
+        mode == "ru-en" -> "ru,en"
+        mode == "auto" && liveLangMode == "TG_RU" -> "tg,fa,ru"
+        else -> "tg,fa,ru,en"
+    }
+
     fun lidMinProb(isFinal: Boolean, step: Int): Float =
         if (isFinal) LID_FINAL_MIN_PROB
         else LID_STREAMING_CHECKS[step.coerceIn(0, LID_STREAMING_CHECKS.lastIndex)].second
@@ -290,7 +314,7 @@ object TinyAsrEngine {
     private fun maybeRunLid(isFinal: Boolean): Boolean {
         if (lidHandle == 0L || lidConfirmed) return false
         if (curMode != "auto" && curMode != "ru-en") return false
-        val candidates = if (curMode == "auto") "tg,fa,ru,en" else "ru,en"
+        val candidates = lidCandidates(curMode, curLiveLangMode)
         val vSec = voicedSamples / 16_000.0
         val usedStep: Int
         if (isFinal) {
