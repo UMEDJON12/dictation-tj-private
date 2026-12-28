@@ -63,7 +63,7 @@ data class UpdateInfo(
             require(name.matches(Regex("[0-9A-Za-z._-]{1,64}")))
             if (code <= BuildConfig.VERSION_CODE.toLong() || (Build.VERSION.SDK_INT > 0 && minSdk > Build.VERSION.SDK_INT)) return null
             val apkUrl = root.getString("apkUrl")
-            require(apkUrl == UPDATE_REPO + "download/v$name/DictationGeminiTJ-$name.apk")
+            require(apkUrl == UPDATE_REPO + "download/v$name/DictationTJ-$name.apk")
             val hash = root.getString("sha256").lowercase(Locale.ROOT)
             require(hash.matches(Regex("[0-9a-f]{64}")))
             val size = root.getLong("size")
@@ -122,7 +122,7 @@ internal object UpdateHttp {
             if (++redirects > 6 || !trusted(target, redirects > 1)) throw UpdateException()
             val req = Request.Builder()
                 .url(target)
-                .header("User-Agent", "DictationGeminiTJ/${BuildConfig.VERSION_NAME} (Android)")
+                .header("User-Agent", "DictationTJ/${BuildConfig.VERSION_NAME} (Android)")
                 .header("Accept", "application/json,application/octet-stream")
                 .header("Accept-Encoding", "identity")
                 .header("Cache-Control", "no-cache")

@@ -86,7 +86,7 @@ with ZipFile(apk) as archive:
     assert not any(n.endswith((".p12", ".jks", ".session", ".env")) for n in names)
     assert not any("Full-Source-PRIVATE" in n for n in names)
     assert "lib/arm64-v8a/libtinyasr_jni.so" in names, "Missing libtinyasr_jni.so!"
-    for a in ("assets/tinyasr/silero_vad.onnx.gz", "assets/tinyasr/tinylid.bin.gz", "assets/tinyasr/tinypar.tpar.gz"):
+    for a in ("assets/tinyasr/silero_vad.onnx", "assets/tinyasr/tinylid.bin", "assets/tinyasr/tinypar.tpar"):
         assert a in names, f"Missing {a}"
 
 notes = json.loads(Path("changelog.json").read_text(encoding="utf-8"))
@@ -100,7 +100,7 @@ update = {
     "minSdk": 26,
     "targetSdk": 36,
     "size": apk.stat().st_size,
-    "apkUrl": f"https://github.com/UMEDJON12/dictation-tj-updates/releases/download/v{name}/DictationGeminiTJ-{name}.apk",
+    "apkUrl": f"https://github.com/UMEDJON12/dictation-tj-updates/releases/download/v{name}/DictationTJ-{name}.apk",
     "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
     "certificateSha256": fingerprint,
     "changelog": notes["ru"],

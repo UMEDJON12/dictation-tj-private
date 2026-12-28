@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Dictation Gemini TJ</string>
+    <string name="app_name">Dictation TJ</string>
     <string name="app_name_settings">Dictation TJ Settings</string>
     <string name="app_name_dictate">Start Dictation TJ</string>
     <string name="accessibility_description">Inserts, reads, and edits dictated text in the active input field using native TinyASR (offline), Gemini Live/Batch, and ElevenLabs. Compatible with Jieshuo and TalkBack.</string>

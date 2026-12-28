@@ -227,7 +227,7 @@ private fun HomeTab(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Диктовка Gemini TJ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Диктовка TJ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             text = status,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

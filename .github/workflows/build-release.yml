@@ -1,4 +1,4 @@
-name: Dictation Gemini TJ release
+name: Dictation TJ release
 on:
   workflow_dispatch:
     inputs:
@@ -79,7 +79,7 @@ jobs:
           version=$(awk -F'"' '/versionName =/ { print $2 }' app/build.gradle.kts)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "APK=DictationGeminiTJ-$version.apk" >> "$GITHUB_ENV"
+          echo "APK=DictationTJ-$version.apk" >> "$GITHUB_ENV"
           echo "TAG=dictation-tj-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
           echo "SOURCE_DIR=$RUNNER_TEMP/secure" >> "$GITHUB_ENV"
           echo "Using NDK: $NDK_DIR"
@@ -102,8 +102,8 @@ jobs:
           set -euo pipefail
           mkdir -p app/src/main/assets/tinyasr
           BASE="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
-          for f in silero_vad.onnx.gz tinylid.bin.gz tinypar.tpar.gz; do
-            curl -fL --retry 3 --retry-delay 2 -o "app/src/main/assets/tinyasr/$f" "$BASE/$f"
+          for f in silero_vad.onnx tinylid.bin tinypar.tpar; do
+            curl -fL --retry 3 --retry-delay 2 "$BASE/$f.gz" | gunzip -c > "app/src/main/assets/tinyasr/$f"
           done
           ls -lh app/src/main/assets/tinyasr/
       - name: Unit tests
@@ -139,18 +139,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/$VAULT --jq '.visibility')" = private
-          zip="$SOURCE_DIR/DictationGeminiTJ-$VERSION-Full-Source-PRIVATE.zip"
+          zip="$SOURCE_DIR/DictationTJ-$VERSION-Full-Source-PRIVATE.zip"
           git archive --format=zip HEAD -o "$zip"
           (cd "$SOURCE_DIR" && zip -q "$zip" release.p12 password)
           test "$(gh api repos/$VAULT --jq '.private')" = true
-          gh release create "$TAG" -R "$VAULT" --title "Диктовка Gemini TJ $VERSION" --notes "$GITHUB_SHA" "$APK" "$zip" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$TAG" -R "$VAULT" --title "Диктовка TJ $VERSION" --notes "$GITHUB_SHA" "$APK" "$zip" >> "$GITHUB_STEP_SUMMARY"
           echo "https://github.com/$VAULT/releases/download/$TAG/$(basename "$zip")" >> "$GITHUB_STEP_SUMMARY"
       - name: Send to private Telegram forum
         if: inputs.publish_private_release
         continue-on-error: true
         timeout-minutes: 6
         env:
-          APP_NAME: Диктовка Gemini TJ
+          APP_NAME: Диктовка TJ
           VERIFIED_APK: ${{ env.APK }}
           TG_ARCHIVE_API_ID: ${{ secrets.TG_ARCHIVE_API_ID }}
           TG_ARCHIVE_API_HASH: ${{ secrets.TG_ARCHIVE_API_HASH }}
@@ -172,5 +172,5 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/$UPDATES --jq '.visibility')" = public
-          gh release create "v$VERSION" -R "$UPDATES" --draft --title "Диктовка Gemini TJ $VERSION" \
+          gh release create "v$VERSION" -R "$UPDATES" --draft --title "Диктовка TJ $VERSION" \
             --notes "$(jq -r '.changelogs.ru, .changelogs.tg, .changelogs.en' update.json)" "$APK" update.json >> "$GITHUB_STEP_SUMMARY"

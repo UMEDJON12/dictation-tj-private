@@ -86,7 +86,7 @@ class UpdateDownloadService : Service() {
 
     private suspend fun runDownload() {
         val dir = File(cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "DictationGeminiTJ-${info.versionName}.apk")
+        val target = File(dir, "DictationTJ-${info.versionName}.apk")
         val partial = File(dir, target.name + ".part")
         try {
             partial.delete(); target.delete()
@@ -136,7 +136,7 @@ class UpdateDownloadService : Service() {
             checkActive()
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "DictationGeminiTJ/${BuildConfig.VERSION_NAME} (Android)")
+                .header("User-Agent", "DictationTJ/${BuildConfig.VERSION_NAME} (Android)")
                 .header("Accept", "application/vnd.android.package-archive")
                 .header("Accept-Encoding", "identity")
                 .build()

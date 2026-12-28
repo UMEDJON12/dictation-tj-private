@@ -43,21 +43,21 @@ object TinyAsrModels {
             url = HF_BASE + "silero_vad.onnx.gz",
             label = "Silero VAD",
             minBytes = 1_500_000L,
-            bundledAsset = "tinyasr/silero_vad.onnx.gz",
+            bundledAsset = "tinyasr/silero_vad.onnx",
         ),
         TinyAsrModelSpec(
             plainName = "tinylid.bin",
             url = HF_BASE + "tinylid.bin.gz",
             label = "TinyLID (78 языков)",
             minBytes = 3_000_000L,
-            bundledAsset = "tinyasr/tinylid.bin.gz",
+            bundledAsset = "tinyasr/tinylid.bin",
         ),
         TinyAsrModelSpec(
             plainName = "tinypar.tpar",
             url = HF_BASE + "tinypar.tpar.gz",
             label = "TinyPar (абзацы)",
             minBytes = 500_000L,
-            bundledAsset = "tinyasr/tinypar.tpar.gz",
+            bundledAsset = "tinyasr/tinypar.tpar",
         ),
         TinyAsrModelSpec(
             plainName = "tg.tzf",
@@ -104,11 +104,9 @@ object TinyAsrModels {
             runCatching {
                 val part = File(modelsDir(), "${spec.plainName}.part")
                 appContext.assets.open(asset).use { raw ->
-                    GZIPInputStream(raw, 65_536).use { gz ->
-                        FileOutputStream(part).use { fos ->
-                            gz.copyTo(fos, 65_536)
-                            fos.flush()
-                        }
+                    FileOutputStream(part).use { fos ->
+                        raw.copyTo(fos, 65_536)
+                        fos.flush()
                     }
                 }
                 if (part.length() >= spec.minBytes) {
@@ -191,7 +189,7 @@ object TinyAsrModels {
                 for ((idx, spec) in missing.withIndex()) {
                     val req = Request.Builder()
                         .url(spec.url)
-                        .header("User-Agent", "DictationGeminiTJ/1.0")
+                        .header("User-Agent", "DictationTJ/1.0")
                         .build()
                     val resp = client.newCall(req).execute()
                     resp.use { r ->
