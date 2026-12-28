@@ -426,10 +426,9 @@ object DictationController {
             copyToClipboard(context, finalText)
             TtsHelper.toast("Скопировано в буфер обмена")
         }
-        // Do NOT speak inserted text via a second TTS — the user's screen reader handles it.
-        if (!inserted) {
-            TtsHelper.speak("Скопировано в буфер обмена")
-        }
+        // Announce final inserted text strictly via the user's screen reader (Jieshuo / TalkBack).
+        // TtsHelper no longer uses a bundled TextToSpeech engine, so only the screen reader speaks.
+        TtsHelper.speak(finalText, delayMs = if (s.autoSend) 250L else 80L)
         TtsHelper.vibrate(80)
         TtsHelper.playClick()
     }

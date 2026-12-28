@@ -100,20 +100,35 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // If a stale cached Jieshuo gesture launches MainActivity directly as MAIN/LAUNCHER,
-        // redirect straight into DictateActivity so dictation starts immediately without opening UI.
-        if (intent?.action == Intent.ACTION_MAIN &&
-            intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
-            intent?.getBooleanExtra("open_settings", false) != true
-        ) {
+        val act = intent?.action.orEmpty()
+        val cats = intent?.categories?.joinToString(",").orEmpty()
+        val ref = runCatching { referrer?.host.orEmpty() }.getOrDefault("")
+        val explicitSettings = intent?.getBooleanExtra("open_settings", false) == true ||
+            act == "com.umedjon.dictationtj.action.OPEN_SETTINGS"
+        val fromAndroidSettings = ref == "com.android.settings" || ref == "com.miui.securitycenter" || ref == "com.samsung.android.settings"
+
+        // Jieshuo often launches a cached ComponentName (.MainActivity) with action=null
+        // or ACTION_MAIN+CATEGORY_LAUNCHER (or ACTION_MAIN without extras).
+        // Redirect anything except explicit settings intents straight to DictateActivity!
+        if (!explicitSettings && !fromAndroidSettings) {
+            com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
+                "main_redirect",
+                "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
+            )
             startActivity(
                 Intent(this, DictateActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
             )
             finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
             return
         }
+        com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
+            "settings_open",
+            "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
+        )
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {

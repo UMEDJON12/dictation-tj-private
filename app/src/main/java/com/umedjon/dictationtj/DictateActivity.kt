@@ -36,9 +36,12 @@ class DictateActivity : Activity() {
     }
 
     private fun handleTrigger(source: String) {
+        val act = intent?.action.orEmpty()
+        val cats = intent?.categories?.joinToString(",").orEmpty()
+        val ref = runCatching { referrer?.host.orEmpty() }.getOrDefault("")
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             waitingPermission = true
-            PrefsStore.saveLaunchInfo(source, "запрос разрешения микрофона")
+            PrefsStore.saveLaunchInfo(source, "нет разрешения микрофона (act=${act.ifEmpty { "null" }} ref=${ref.ifEmpty { "-" }})")
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
             return
         }
@@ -47,7 +50,7 @@ class DictateActivity : Activity() {
             val preflight = DictationController.launchPreflightError()
             if (preflight != null) {
                 val (msg, targetTab) = preflight
-                PrefsStore.saveLaunchInfo(source, "не готово: $msg")
+                PrefsStore.saveLaunchInfo(source, "не готово: $msg (act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }})")
                 TtsHelper.speak(msg)
                 TtsHelper.toast(msg, long = true)
                 startActivity(
