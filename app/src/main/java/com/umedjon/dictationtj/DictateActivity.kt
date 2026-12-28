@@ -52,6 +52,7 @@ class DictateActivity : Activity() {
                 TtsHelper.toast(msg, long = true)
                 startActivity(
                     Intent(this, MainActivity::class.java).apply {
+                        putExtra("open_settings", true)
                         putExtra("tab", targetTab)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     }
@@ -77,6 +78,7 @@ class DictateActivity : Activity() {
             TtsHelper.toast(msg, long = true)
             startActivity(
                 Intent(this, MainActivity::class.java).apply {
+                    putExtra("open_settings", true)
                     putExtra("tab", 0)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }

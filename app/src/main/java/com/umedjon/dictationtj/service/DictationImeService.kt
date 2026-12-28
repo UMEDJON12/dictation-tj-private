@@ -291,6 +291,7 @@ class DictationImeService : InputMethodService() {
     private fun openSettings(tab: Int = 0) {
         runCatching {
             startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra("open_settings", true)
                 putExtra("tab", tab)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             })

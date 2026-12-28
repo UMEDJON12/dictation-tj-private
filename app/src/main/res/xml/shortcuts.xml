@@ -18,7 +18,7 @@
         android:shortcutLongLabel="@string/app_name_settings"
         android:shortcutShortLabel="@string/shortcut_settings_short">
         <intent
-            android:action="android.intent.action.VIEW"
+            android:action="com.umedjon.dictationtj.action.OPEN_SETTINGS"
             android:targetClass="com.umedjon.dictationtj.MainActivity"
             android:targetPackage="com.umedjon.dictationtj" />
     </shortcut>

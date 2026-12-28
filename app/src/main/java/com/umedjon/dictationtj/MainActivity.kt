@@ -3,6 +3,9 @@ package com.umedjon.dictationtj
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -97,6 +100,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // If a stale cached Jieshuo gesture launches MainActivity directly as MAIN/LAUNCHER,
+        // redirect straight into DictateActivity so dictation starts immediately without opening UI.
+        if (intent?.action == Intent.ACTION_MAIN &&
+            intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
+            intent?.getBooleanExtra("open_settings", false) != true
+        ) {
+            startActivity(
+                Intent(this, DictateActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+            )
+            finish()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -335,6 +352,28 @@ private fun HomeTab(
         OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
             Text("Настройки моделей и ключей")
         }
+        OutlinedButton(
+            onClick = {
+                val sm = context.getSystemService(ShortcutManager::class.java)
+                if (sm != null && sm.isRequestPinShortcutSupported) {
+                    val sc = ShortcutInfo.Builder(context, "pin_settings")
+                        .setShortLabel("Настройки TJ")
+                        .setLongLabel("Настройки Диктовки TJ")
+                        .setIcon(Icon.createWithResource(context, R.drawable.ic_launcher))
+                        .setIntent(
+                            Intent(context, MainActivity::class.java).apply {
+                                action = "com.umedjon.dictationtj.action.OPEN_SETTINGS"
+                                putExtra("open_settings", true)
+                            }
+                        )
+                        .build()
+                    sm.requestPinShortcut(sc, null)
+                } else {
+                    TtsHelper.toast("Ярлык можно открыть долгим нажатием на иконку «Диктовка TJ»")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Вынести ярлык настроек на рабочий стол") }
 
         if (lastText.isNotBlank()) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -790,7 +829,7 @@ private fun DiagnosticsTab() {
             Button(
                 onClick = { TtsHelper.speak(shortReport.ifBlank { "Данных диагностики пока нет" }) },
                 modifier = Modifier.weight(1f),
-            ) { Text("Озвучить") }
+            ) { Text("Зачитать") }
             OutlinedButton(
                 onClick = {
                     DictationController.copyToClipboard(context, report)

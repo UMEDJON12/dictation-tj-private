@@ -35,7 +35,7 @@
         android:theme="@style/Theme.DictationTJ"
         android:usesCleartextTraffic="false">
 
-        <!-- ПЕРВЫЙ MAIN/LAUNCHER: жест Jieshuo и getLaunchIntentForPackage() запускают диктовку сразу без окна -->
+        <!-- ЕДИНСТВЕННЫЙ MAIN/LAUNCHER: любой жест (включая Jieshuo) всегда запускает диктовку сразу без окна -->
         <activity
             android:name=".DictateActivity"
             android:excludeFromRecents="true"
@@ -59,15 +59,15 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Отдельный ярлык настроек, истории, диагностики и обновлений -->
+        <!-- Экран настроек (открывается долгим тапом по иконке, из спецвозможностей, уведомления или кнопки над Gboard) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name_settings"
             android:launchMode="singleTop">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <action android:name="com.umedjon.dictationtj.action.OPEN_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

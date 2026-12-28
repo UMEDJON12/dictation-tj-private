@@ -1,5 +1,7 @@
 package com.umedjon.dictationtj.network
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import com.umedjon.dictationtj.data.AppSettings
 import com.umedjon.dictationtj.data.Defaults
@@ -112,6 +114,13 @@ class ElevenLabsLiveClient(
     private var lastErr = ""
     private var endRequestedAt = 0L
     private var msgCount = 0
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val finishRunnable = Runnable { finishOnce() }
+
+    private fun scheduleFinish(delayMs: Long) {
+        timerHandler.removeCallbacks(finishRunnable)
+        timerHandler.postDelayed(finishRunnable, delayMs)
+    }
 
     fun start() {
         Thread {
@@ -171,6 +180,7 @@ class ElevenLabsLiveClient(
                         if (settings.elevenSmartEdit && seg.isNotEmpty()) {
                             pendingCommitted = seg
                             lastInterim = seg
+                            if (endRequestedAt > 0L) scheduleFinish(1800L)
                         } else {
                             if (seg.isNotEmpty()) finalParts.add(seg)
                             finishOnce()
@@ -215,6 +225,7 @@ class ElevenLabsLiveClient(
         endRequestedAt = System.currentTimeMillis()
         val msg = """{"message_type":"input_audio_chunk","audio_base_64":"","commit":true,"sample_rate":16000}"""
         sendOrQueue(msg)
+        scheduleFinish(if (settings.elevenSmartEdit) 4500L else 3000L)
     }
 
     private fun sendOrQueue(msg: String) {
@@ -224,6 +235,7 @@ class ElevenLabsLiveClient(
     }
 
     fun close() {
+        timerHandler.removeCallbacks(finishRunnable)
         runCatching { ws?.close(1000, "done") }
         ws = null
     }
@@ -231,6 +243,7 @@ class ElevenLabsLiveClient(
     private fun finishOnce() {
         if (finished) return
         finished = true
+        timerHandler.removeCallbacks(finishRunnable)
         if (pendingCommitted.isNotEmpty() && finalParts.isEmpty()) finalParts.add(pendingCommitted)
         val out = finalParts.joinToString(" ").trim().ifEmpty { lastInterim.trim() }
         val elapsed = if (endRequestedAt > 0L) (System.currentTimeMillis() - endRequestedAt).coerceAtLeast(0L) else 0L

@@ -1,5 +1,7 @@
 package com.umedjon.dictationtj.network
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import com.umedjon.dictationtj.data.AppSettings
 import com.umedjon.dictationtj.data.Defaults
@@ -239,6 +241,13 @@ class GeminiLiveClient(
     private var endRequestedAt = 0L
     private var finishedReported = false
     private var lastErr = ""
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val finishRunnable = Runnable { finishOnce() }
+
+    private fun scheduleFinish(delayMs: Long) {
+        timerHandler.removeCallbacks(finishRunnable)
+        timerHandler.postDelayed(finishRunnable, delayMs)
+    }
 
     fun start() {
         connect(cfg.modality)
@@ -360,8 +369,13 @@ class GeminiLiveClient(
                 inputChunks++
                 finalSb.append(txt)
                 onInterim(finalSb.toString(), "")
+                if (endRequestedAt > 0L) {
+                    // Final text arrived after stop: wait briefly for any trailing fragment, then finish fast.
+                    scheduleFinish(450L)
+                }
             }
-            if (sc.optBoolean("turnComplete") && endRequestedAt > 0L && finalSb.isNotEmpty()) {
+            if (sc.optBoolean("turnComplete") && endRequestedAt > 0L && (finalSb.isNotEmpty() || longestInterim.isNotEmpty())) {
+                timerHandler.removeCallbacks(finishRunnable)
                 finishOnce()
             }
         }
@@ -379,6 +393,15 @@ class GeminiLiveClient(
     fun endStream() {
         endRequestedAt = System.currentTimeMillis()
         sendOrQueue("""{"realtimeInput":{"activityEnd":{}}}""")
+        val model = settings.transcribeModel.trim().lowercase()
+        // gemini-transcribe-live-1 often omits turnComplete after activityEnd:
+        // finish immediately after a short tail window instead of hanging until ping timeout!
+        val waitMs = when {
+            finalSb.isNotEmpty() -> 450L
+            model.contains("transcribe") -> 3000L
+            else -> settings.timeoutMs.coerceIn(3000L, 6000L)
+        }
+        scheduleFinish(waitMs)
     }
 
     private fun sendOrQueue(msg: String) {
@@ -392,12 +415,13 @@ class GeminiLiveClient(
 
     fun close() {
         closed = true
+        timerHandler.removeCallbacks(finishRunnable)
         runCatching { ws?.close(1000, "done") }
         ws = null
     }
 
     fun checkTimeout() {
-        if (endRequestedAt > 0L && !finishedReported && System.currentTimeMillis() - endRequestedAt > settings.timeoutMs.coerceAtLeast(15_000L)) {
+        if (endRequestedAt > 0L && !finishedReported && System.currentTimeMillis() - endRequestedAt >= 3000L) {
             finishOnce()
         }
     }
@@ -405,6 +429,7 @@ class GeminiLiveClient(
     private fun finishOnce() {
         if (finishedReported) return
         finishedReported = true
+        timerHandler.removeCallbacks(finishRunnable)
         var text = finalSb.toString().trim()
         var smartNote = ""
         if (text.isEmpty() && longestInterim.isNotBlank()) {

@@ -8,63 +8,57 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.speech.tts.TextToSpeech
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.umedjon.dictationtj.data.PrefsStore
-import java.util.Locale
+import com.umedjon.dictationtj.service.DictationAccessibilityService
 
+/**
+ * Feedback helper without a bundled TextToSpeech engine.
+ * All spoken messages are dispatched strictly through Android's standard
+ * accessibility announcement channel so ONLY the user's screen reader
+ * (Jieshuo or TalkBack) speaks — never a second overlapping voice.
+ */
 object TtsHelper {
     private lateinit var appContext: Context
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = null
-    @Volatile private var ready = false
-    @Volatile private var lastMuteAt = 0L
-    private val pendingQueue = ArrayDeque<Pair<String, Boolean>>()
+    @Volatile private var lastAnnounceAt = 0L
+    @Volatile private var lastAnnounceText = ""
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        runCatching {
-            tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ready = true
-                    runCatching { tts?.language = Locale("ru", "RU") }
-                    flushPending()
-                }
-            }
-        }
-    }
-
-    private fun flushPending() {
-        mainHandler.post {
-            synchronized(pendingQueue) {
-                while (pendingQueue.isNotEmpty()) {
-                    val (text, interrupt) = pendingQueue.removeFirst()
-                    speakNow(text, interrupt)
-                }
-            }
-        }
-    }
-
-    private fun speakNow(text: String, interrupt: Boolean) {
-        val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        runCatching { tts?.speak(text, mode, null, "dtj_${System.nanoTime()}") }
     }
 
     fun speak(text: String, delayMs: Long = 0L, interrupt: Boolean = true) {
-        if (text.isBlank()) return
+        if (!::appContext.isInitialized || text.isBlank()) return
         val run = {
-            if (ready && tts != null) {
-                speakNow(text, interrupt)
-            } else {
-                // Keep cold-start gesture prompts so they play as soon as TTS finishes initializing.
-                synchronized(pendingQueue) {
-                    if (interrupt) pendingQueue.clear()
-                    if (pendingQueue.size < 4) pendingQueue.addLast(text to interrupt)
-                }
+            val now = System.currentTimeMillis()
+            if (text != lastAnnounceText || now - lastAnnounceAt > 600L) {
+                lastAnnounceText = text
+                lastAnnounceAt = now
+                announceViaScreenReader(text)
             }
         }
         if (delayMs > 0L) mainHandler.postDelayed(run, delayMs) else mainHandler.post(run)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun announceViaScreenReader(text: String) {
+        runCatching {
+            val am = appContext.getSystemService(AccessibilityManager::class.java) ?: return
+            if (!am.isEnabled) return
+            val overlay = DictationAccessibilityService.instance
+            if (overlay != null && overlay.announce(text)) {
+                return
+            }
+            val ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT).apply {
+                packageName = appContext.packageName
+                className = "com.umedjon.dictationtj.Dictation"
+                this.text.add(text)
+            }
+            am.sendAccessibilityEvent(ev)
+        }
     }
 
     fun toast(text: String, long: Boolean = false) {
@@ -77,15 +71,11 @@ object TtsHelper {
     }
 
     fun stopSpeech() {
-        synchronized(pendingQueue) { pendingQueue.clear() }
-        runCatching { tts?.stop() }
+        // Intentionally no-op: do not interrupt the user's screen reader.
     }
 
     fun duckBriefly() {
-        val now = System.currentTimeMillis()
-        if (now - lastMuteAt < 450L) return
-        lastMuteAt = now
-        stopSpeech()
+        // Intentionally no-op: never hijack or kill the user's screen reader TTS.
     }
 
     fun isScreenReaderActive(): Boolean {
@@ -96,7 +86,7 @@ object TtsHelper {
     }
 
     fun vibrate(ms: Long) {
-        if (!PrefsStore.settings.value.vibrationEnabled) return
+        if (!::appContext.isInitialized || !PrefsStore.settings.value.vibrationEnabled) return
         runCatching {
             val vib = if (Build.VERSION.SDK_INT >= 31) {
                 appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -111,6 +101,7 @@ object TtsHelper {
     }
 
     fun playClick() {
+        if (!::appContext.isInitialized) return
         val s = PrefsStore.settings.value
         if (!s.soundEnabled || s.soundVolume < 10) return
         runCatching {

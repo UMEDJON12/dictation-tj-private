@@ -252,9 +252,6 @@ object DictationController {
                     }
                     EngineKind.GEMINI_LIVE -> {
                         activeGeminiLive?.endStream()
-                        TtsHelper.postDelayed(s.timeoutMs.coerceAtLeast(15_000L)) {
-                            activeGeminiLive?.checkTimeout()
-                        }
                     }
                     EngineKind.ELEVENLABS_LIVE -> {
                         activeElevenLive?.endStream()
@@ -429,7 +426,10 @@ object DictationController {
             copyToClipboard(context, finalText)
             TtsHelper.toast("Скопировано в буфер обмена")
         }
-        TtsHelper.speak(finalText, delayMs = if (s.autoSend) 300L else 0L)
+        // Do NOT speak inserted text via a second TTS — the user's screen reader handles it.
+        if (!inserted) {
+            TtsHelper.speak("Скопировано в буфер обмена")
+        }
         TtsHelper.vibrate(80)
         TtsHelper.playClick()
     }
@@ -439,12 +439,14 @@ object DictationController {
         when (action) {
             VoiceCommandProcessor.Action.OpenSettings -> {
                 context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    putExtra("open_settings", true)
                     putExtra("tab", 1)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
             }
             VoiceCommandProcessor.Action.OpenHistory -> {
                 context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    putExtra("open_settings", true)
                     putExtra("tab", 2)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
@@ -454,6 +456,7 @@ object DictationController {
             VoiceCommandProcessor.Action.RetryLast -> retryLastRecording(context)
             VoiceCommandProcessor.Action.PickFile -> {
                 context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    putExtra("open_settings", true)
                     putExtra("pick_audio", true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
@@ -486,6 +489,7 @@ object DictationController {
             VoiceCommandProcessor.Action.ShowCommands -> {
                 _commandsDialogText.value = VoiceCommandProcessor.COMMANDS_HELP
                 context.startActivity(Intent(context, MainActivity::class.java).apply {
+                    putExtra("open_settings", true)
                     putExtra("show_commands", true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })

@@ -278,6 +278,7 @@ class DictationAccessibilityService : AccessibilityService() {
             setOnLongClickListener {
                 runCatching {
                     startActivity(Intent(this@DictationAccessibilityService, MainActivity::class.java).apply {
+                        putExtra("open_settings", true)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     })
                 }
@@ -371,11 +372,13 @@ class DictationAccessibilityService : AccessibilityService() {
         overlayVisible = false
     }
 
-    fun announce(text: String) {
-        if (text.isBlank()) return
+    fun announce(text: String): Boolean {
+        val btn = overlayButton ?: return false
+        if (text.isBlank()) return false
         mainHandler.post {
-            runCatching { overlayButton?.announceForAccessibility(text) }
+            runCatching { btn.announceForAccessibility(text) }
         }
+        return true
     }
 
     private fun dp(v: Int): Int = TypedValue.applyDimension(
@@ -387,7 +390,7 @@ class DictationAccessibilityService : AccessibilityService() {
     fun startForegroundMic(text: String) {
         NotificationChannels.ensure(this)
         val open = PendingIntent.getActivity(
-            this, 10, Intent(this, MainActivity::class.java),
+            this, 10, Intent(this, MainActivity::class.java).putExtra("open_settings", true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif: Notification = NotificationCompat.Builder(this, NotificationChannels.DICTATION)

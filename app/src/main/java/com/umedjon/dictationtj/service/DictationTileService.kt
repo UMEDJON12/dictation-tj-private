@@ -31,7 +31,9 @@ class DictationTileService : TileService() {
             val target = if (!hasMic) {
                 Intent(this, DictateActivity::class.java)
             } else {
-                Intent(this, MainActivity::class.java).putExtra("tab", preflight!!.second)
+                Intent(this, MainActivity::class.java)
+                    .putExtra("open_settings", true)
+                    .putExtra("tab", preflight!!.second)
             }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
             if (Build.VERSION.SDK_INT >= 34) {
