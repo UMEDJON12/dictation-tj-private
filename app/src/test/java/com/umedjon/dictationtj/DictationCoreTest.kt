@@ -2,12 +2,14 @@ package com.umedjon.dictationtj
 
 import com.umedjon.dictationtj.commands.VoiceCommandProcessor
 import com.umedjon.dictationtj.data.AppSettings
+import com.umedjon.dictationtj.data.AppThemeMode
 import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.EngineKind
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.network.ElevenLabsClient
 import com.umedjon.dictationtj.network.GeminiClient
 import com.umedjon.dictationtj.service.DictationController
+import com.umedjon.dictationtj.tinyasr.TinyAsrEngine
 import com.umedjon.dictationtj.tinyasr.TinyAsrModels
 import com.umedjon.dictationtj.util.AudioUtils
 import org.junit.Assert.assertEquals
@@ -177,6 +179,103 @@ class DictationCoreTest {
         assertEquals(original.liveLangMode, restored.liveLangMode)
         assertEquals(original.transcribeSmartMode, restored.transcribeSmartMode)
         assertEquals(original.elevenSmartEdit, restored.elevenSmartEdit)
+        assertEquals(original.themeMode, restored.themeMode)
+    }
+
+    @Test
+    fun themeModeDefaultsToDarkAndRoundTripsInJson() {
+        assertEquals("dark", AppSettings().themeMode)
+        assertEquals(listOf("dark", "system", "light"), AppThemeMode.entries.map { it.value })
+
+        for (mode in AppThemeMode.entries) {
+            val json = PrefsStore.exportSettingsToJson(
+                AppSettings(themeMode = mode.value),
+                appVersion = "1.0.11",
+                exportedAt = "2026-12-29T00:00:00+0500",
+            )
+            val (restored, _) = PrefsStore.parseSettingsFromJson(json, base = AppSettings()).getOrThrow()
+            assertEquals(mode.value, restored.themeMode)
+        }
+    }
+
+    @Test
+    fun transcribeModelsListHasAll18ModelsAndCorrectRouting() {
+        val expected = listOf(
+            "tinyasr-auto",
+            "tinyasr-tg",
+            "tinyasr-ru-en",
+            "gemini-transcribe-live-1",
+            "gemini-transcribe-1",
+            "gemini-live-1",
+            "gemini-4-live",
+            "gemini-3.5-transcribe-live",
+            "gemini-3.5-transcribe",
+            "gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
+            "scribe_v3_live",
+            "scribe_v3",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+        )
+        assertEquals(18, Defaults.TRANSCRIBE_MODELS.size)
+        assertEquals(expected, Defaults.TRANSCRIBE_MODELS)
+        assertEquals("tinyasr-auto", AppSettings().transcribeModel)
+        assertTrue(Defaults.TEXT_MODELS.contains("gemini-3.6-flash"))
+        assertTrue(Defaults.TEXT_MODELS.contains("gemini-3.7-flash"))
+
+        assertEquals(EngineKind.TINYASR, Defaults.engineOf("tinyasr-auto"))
+        assertEquals(EngineKind.ELEVENLABS_LIVE, Defaults.engineOf("scribe_v3_live"))
+        assertEquals(EngineKind.GEMINI_BATCH, Defaults.engineOf("gemini-3.6-flash"))
+        assertEquals(EngineKind.GEMINI_BATCH, Defaults.engineOf("gemini-3.7-flash"))
+        assertEquals(EngineKind.GEMINI_LIVE, Defaults.engineOf("gemini-live-1"))
+        assertEquals(EngineKind.GEMINI_LIVE, Defaults.engineOf("gemini-3.8-live"))
+        assertEquals(EngineKind.GEMINI_LIVE, Defaults.engineOf("gemini-3.8-live-extended-thinking"))
+
+        val live1 = GeminiClient.resolveLiveConfig("gemini-live-1", "AUTO")
+        assertEquals("v1beta", live1.apiVersion)
+        assertEquals("AUDIO", live1.modality)
+        assertEquals(null, live1.thinkingLevel)
+
+        val transLive1 = GeminiClient.resolveLiveConfig("gemini-transcribe-live-1", "HIGH")
+        assertEquals("v1beta", transLive1.apiVersion)
+        assertEquals("TEXT", transLive1.modality)
+        assertEquals(null, transLive1.thinkingLevel)
+
+        val g38 = GeminiClient.resolveLiveConfig("gemini-3.8-live", "HIGH")
+        assertEquals("v1alpha", g38.apiVersion)
+        assertEquals("AUDIO", g38.modality)
+        assertEquals(null, g38.thinkingLevel)
+
+        val g38Ext = GeminiClient.resolveLiveConfig("gemini-3.8-live-extended-thinking", "MEDIUM")
+        assertEquals("v1alpha", g38Ext.apiVersion)
+        assertEquals("AUDIO", g38Ext.modality)
+        assertEquals("MEDIUM", g38Ext.thinkingLevel)
+    }
+
+    @Test
+    fun mergeMissingItemsPreservesOrderAndDeduplicatesCaseInsensitive() {
+        val existing = listOf("custom-model", "Gemini-Live-1", "tinyasr-auto")
+        val merged = Defaults.mergeMissingItems(existing, Defaults.TRANSCRIBE_MODELS)
+        assertEquals("custom-model", merged[0])
+        assertEquals("Gemini-Live-1", merged[1])
+        assertEquals("tinyasr-auto", merged[2])
+        assertEquals(1, merged.count { it.equals("gemini-live-1", ignoreCase = true) })
+        assertEquals(1, merged.count { it.equals("tinyasr-auto", ignoreCase = true) })
+        assertEquals(19, merged.size)
+        assertTrue(merged.contains("gemini-3.7-flash"))
+        assertTrue(merged.contains("gemini-3.6-flash"))
+    }
+
+    @Test
+    fun tinyAsrMapsPersianToTajik() {
+        assertEquals("tg", TinyAsrEngine.mapDetectedLang("fa"))
+        assertEquals("tg", TinyAsrEngine.mapDetectedLang("tg"))
+        assertEquals("ru", TinyAsrEngine.mapDetectedLang("ru"))
+        assertEquals("en", TinyAsrEngine.mapDetectedLang("en"))
+        assertEquals("", TinyAsrEngine.mapDetectedLang(""))
     }
 
     @Test

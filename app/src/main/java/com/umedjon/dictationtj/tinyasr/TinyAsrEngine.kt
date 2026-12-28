@@ -223,11 +223,11 @@ object TinyAsrEngine {
             else -> {
                 val tl = System.currentTimeMillis()
                 val res = if (lidHandle != 0L && pcm.size >= 8_000) {
-                    runCatching { JSONObject(TinyAsrNative.detectLanguage(lidHandle, pcm.takeCap(30 * 16_000), "tg,ru,en")) }.getOrNull()
+                    runCatching { JSONObject(TinyAsrNative.detectLanguage(lidHandle, pcm.takeCap(30 * 16_000), "tg,fa,ru,en")) }.getOrNull()
                 } else null
                 lMs = System.currentTimeMillis() - tl
                 if (res != null && res.optBoolean("ok")) {
-                    detLang = res.optString("lang")
+                    detLang = mapDetectedLang(res.optString("lang"))
                     detProb = res.optDouble("p", 0.0).toFloat()
                     detLang.ifBlank { PrefsStore.settings.value.tinyAsrLastLang }
                 } else PrefsStore.settings.value.tinyAsrLastLang
@@ -269,10 +269,13 @@ object TinyAsrEngine {
         lastLoadMs = 0L
     }
 
+    fun mapDetectedLang(rawLang: String): String =
+        if (rawLang == "fa") "tg" else rawLang
+
     private fun maybeRunLid(isFinal: Boolean): Boolean {
         if (lidHandle == 0L || lidConfirmed) return false
         if (curMode != "auto" && curMode != "ru-en") return false
-        val candidates = if (curMode == "auto") "tg,ru,en" else "ru,en"
+        val candidates = if (curMode == "auto") "tg,fa,ru,en" else "ru,en"
         val vSec = voicedSamples / 16_000.0
         val minP: Float
         if (isFinal) {
@@ -291,7 +294,8 @@ object TinyAsrEngine {
         val obj = runCatching { JSONObject(TinyAsrNative.detectLanguage(lidHandle, allPcm, candidates)) }.getOrNull()
         if (isFinal) lidMs = System.currentTimeMillis() - tL
         if (obj == null || !obj.optBoolean("ok")) return false
-        val lang = obj.optString("lang")
+        val rawLang = obj.optString("lang")
+        val lang = mapDetectedLang(rawLang)
         val prob = obj.optDouble("p", 0.0).toFloat()
         detectedLang = lang
         detectedProb = prob

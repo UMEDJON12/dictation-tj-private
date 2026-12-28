@@ -46,7 +46,7 @@
             android:noHistory="true"
             android:stateNotNeeded="true"
             android:taskAffinity="com.umedjon.dictationtj.dictate"
-            android:theme="@style/Theme.DictationTJ.Transparent">
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

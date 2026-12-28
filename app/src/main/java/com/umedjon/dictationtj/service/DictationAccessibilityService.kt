@@ -471,7 +471,7 @@ class DictationAccessibilityService : AccessibilityService() {
             if (mode == "button") {
                 focusOverlayButtonNow()
             } else {
-                focusInputNodeNow()
+                focusInputNodeNow(forceReread = true)
             }
         }, delayMs)
     }
@@ -485,11 +485,21 @@ class DictationAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun focusInputNodeNow() {
+    private fun focusInputNodeNow(forceReread: Boolean = false) {
         val node = findEditableNode() ?: return
         runCatching {
             if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            if (forceReread) {
+                node.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+                mainHandler.postDelayed({
+                    runCatching {
+                        node.refresh()
+                        node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                    }
+                }, 70L)
+            } else {
+                node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            }
         }
     }
 

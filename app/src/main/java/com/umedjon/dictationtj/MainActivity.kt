@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.umedjon.dictationtj.commands.VoiceCommandProcessor
 import com.umedjon.dictationtj.data.AppSettings
+import com.umedjon.dictationtj.data.AppThemeMode
 import com.umedjon.dictationtj.data.Defaults
 import com.umedjon.dictationtj.data.EngineKind
 import com.umedjon.dictationtj.data.HistoryItem
@@ -78,6 +79,7 @@ import com.umedjon.dictationtj.service.DictationAccessibilityService
 import com.umedjon.dictationtj.service.DictationController
 import com.umedjon.dictationtj.service.DictationUiState
 import com.umedjon.dictationtj.tinyasr.TinyAsrModels
+import com.umedjon.dictationtj.ui.DictationTheme
 import com.umedjon.dictationtj.updates.AppUpdates
 import com.umedjon.dictationtj.updates.PublicUpdateFiles
 import com.umedjon.dictationtj.util.AudioUtils
@@ -181,7 +183,8 @@ class MainActivity : ComponentActivity() {
         }
         handleIncomingIntent(intent)
         setContent {
-            MaterialTheme {
+            val settings by PrefsStore.settings.collectAsState()
+            DictationTheme(themeMode = settings.themeMode) {
                 DictationMainScreen(
                     tab = selectedTab.intValue,
                     onTabChange = { selectedTab.intValue = it },
@@ -563,6 +566,12 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Настройки", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+        ChoiceRow(
+            label = "Тема оформления",
+            current = AppThemeMode.entries.find { it.value == s.themeMode }?.label ?: AppThemeMode.DARK.label,
+            options = AppThemeMode.entries.map { it.label to it.value },
+        ) { v -> PrefsStore.update { it.copy(themeMode = v) } }
 
         // API key Gemini
         OutlinedTextField(

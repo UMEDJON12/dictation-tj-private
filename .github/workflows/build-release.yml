@@ -204,6 +204,17 @@ jobs:
                   sys.exit(f"ERROR: missing JNI exports: {missing}")
               print(f"OK: all {len(expected_jni)} JNI functions exported")
 
+              print(f"=== {llvm_nm} -D {path.name} (tinyasr_/tinylid_ C-API exports) ===")
+              capi = [
+                  line.strip() for line in def_out.splitlines()
+                  if len(line.split()) >= 3 and line.split()[1] in ("T", "W")
+                  and re.match(r"^(tinyasr_|tinylid_)", line.split()[2])
+              ]
+              for line in capi:
+                  print(f"C-API EXPORT: {line}")
+              has_session_new = any("tinyasr_session_new" in line for line in capi)
+              print(f"tinyasr_session_new exported: {has_session_new} (total C-API exports: {len(capi)})")
+
           check_align(so_path)
           check_needed(so_path)
           check_symbols(so_path)
@@ -266,10 +277,55 @@ jobs:
           tail -n 5 "$RUNNER_TEMP/zipalign.txt"
           echo "==============================="
           "$BT/aapt2" dump badging "$APK" > "$RUNNER_TEMP/info"
+          head -n 1 "$RUNNER_TEMP/info"
           "$BT/aapt2" dump resources "$APK" > "$RUNNER_TEMP/resources.txt"
           APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           "$APKANALYZER" manifest print "$APK" > "$RUNNER_TEMP/manifest.xml"
           "$APKANALYZER" dex packages --defined-only "$APK" > "$RUNNER_TEMP/dex-packages.txt"
+          echo "=== dexdump manifest component constructors ==="
+          rm -rf "$RUNNER_TEMP/dex" "$RUNNER_TEMP/dexdump.txt" && mkdir -p "$RUNNER_TEMP/dex"
+          unzip -q "$APK" "classes*.dex" -d "$RUNNER_TEMP/dex"
+          for d in "$RUNNER_TEMP/dex"/classes*.dex; do
+            "$BT/dexdump" "$d" | grep -E "^\s*Class descriptor|^\s*name\s*:\s*'<init>'" >> "$RUNNER_TEMP/dexdump.txt"
+          done
+          python3 - "$RUNNER_TEMP/manifest.xml" "$RUNNER_TEMP/dexdump.txt" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          android = "{http://schemas.android.com/apk/res/android}"
+          manifest = ET.parse(Path(sys.argv[1])).getroot()
+          pkg = manifest.attrib["package"]
+          app = manifest.find("application")
+          components = []
+          for tag in ("activity", "service", "receiver", "provider"):
+              for el in app.findall(tag):
+                  name = el.attrib.get(android + "name", "")
+                  if name.startswith("."):
+                      name = pkg + name
+                  elif "." not in name:
+                      name = pkg + "." + name
+                  if name.startswith(pkg + ".") or name == "androidx.core.content.FileProvider":
+                      components.append((tag, name))
+          lines = Path(sys.argv[2]).read_text(errors="replace").splitlines()
+          class_inits = {}
+          cur = None
+          for line in lines:
+              m = re.search(r"Class descriptor\s*:\s*'([^']+)'", line)
+              if m:
+                  cur = m.group(1)
+                  class_inits.setdefault(cur, False)
+              elif cur and "'<init>'" in line:
+                  class_inits[cur] = True
+          for tag, cls in components:
+              desc = "L" + cls.replace(".", "/") + ";"
+              if desc not in class_inits:
+                  print(f"MISSING CLASS: {tag} {cls}")
+                  sys.exit(1)
+              has_init = class_inits[desc]
+              print(f"OK [{tag}] {cls} (<init>: {has_init})")
+              if not has_init:
+                  sys.exit(f"MISSING <init> for {cls}")
+          PY
+          echo "=============================================="
           echo "=== TinyASR assets in APK ==="
           unzip -l "$APK" | grep tinyasr || true
           echo "============================="

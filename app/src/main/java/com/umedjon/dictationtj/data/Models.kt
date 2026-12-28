@@ -1,5 +1,11 @@
 package com.umedjon.dictationtj.data
 
+enum class AppThemeMode(val value: String, val label: String) {
+    DARK("dark", "Тёмная"),
+    SYSTEM("system", "Как в системе"),
+    LIGHT("light", "Светлая"),
+}
+
 enum class LiveThinkingLevel(val value: String, val label: String) {
     AUTO("AUTO", "По умолчанию (авто)"),
     MINIMAL("MINIMAL", "MINIMAL (быстрый)"),
@@ -113,6 +119,7 @@ data class AppSettings(
     val imeAutoStart: Boolean = true,
     val imeAutoReturn: Boolean = false,
     val volumeKeyShortcut: Boolean = false,
+    val themeMode: String = "dark",
     val lastLaunchInfo: String = "",
 )
 
@@ -128,26 +135,29 @@ object Defaults {
         "gemini-3.1-flash-lite-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
     )
 
     val TRANSCRIBE_MODELS = listOf(
         "tinyasr-auto",
         "tinyasr-tg",
         "tinyasr-ru-en",
+        "gemini-transcribe-live-1",
+        "gemini-transcribe-1",
+        "gemini-live-1",
         "gemini-4-live",
         "gemini-3.5-transcribe-live",
-        "gemini-transcribe-live-1",
         "gemini-3.5-transcribe",
-        "gemini-transcribe-1",
-        "scribe_v3_live",
-        "scribe_v3",
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
         "gemini-3.8-live",
         "gemini-3.8-live-extended-thinking",
+        "scribe_v3_live",
+        "scribe_v3",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     )
 
     val HINTS = listOf(
@@ -256,17 +266,19 @@ object Defaults {
         return hints.any { normalizeHint(it) == norm }
     }
 
-    fun mergeMissingHints(existing: List<String>): List<String> {
+    fun mergeMissingItems(existing: List<String>, defaults: List<String>): List<String> {
         val result = existing.toMutableList()
-        val seen = existing.map { it.trim().lowercase() }.toMutableSet()
-        for (hint in HINTS) {
-            val key = hint.trim().lowercase()
+        val seen = existing.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet()
+        for (item in defaults) {
+            val key = item.trim().lowercase()
             if (key.isNotEmpty() && seen.add(key)) {
-                result.add(hint)
+                result.add(item)
             }
         }
         return result
     }
+
+    fun mergeMissingHints(existing: List<String>): List<String> = mergeMissingItems(existing, HINTS)
 
     fun isTinyAsr(model: String): Boolean = model.trim().lowercase().contains("tinyasr")
 

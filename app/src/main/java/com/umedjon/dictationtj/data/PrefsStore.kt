@@ -50,8 +50,28 @@ object PrefsStore {
     }
 
     private fun loadSettings(): AppSettings {
-        val textModels = splitPipe(prefs.getString("model_list", null), Defaults.TEXT_MODELS)
-        val transModels = splitPipe(prefs.getString("model_list2", null), Defaults.TRANSCRIBE_MODELS)
+        val rawTextModels = splitPipe(prefs.getString("model_list", null), Defaults.TEXT_MODELS)
+        val textModels = if (!prefs.getBoolean("text_models_migrated_v11", false)) {
+            val merged = Defaults.mergeMissingItems(rawTextModels, Defaults.TEXT_MODELS)
+            prefs.edit()
+                .putString("model_list", merged.joinToString("|"))
+                .putBoolean("text_models_migrated_v11", true)
+                .apply()
+            merged
+        } else {
+            rawTextModels
+        }
+        val rawTransModels = splitPipe(prefs.getString("model_list2", null), Defaults.TRANSCRIBE_MODELS)
+        val transModels = if (!prefs.getBoolean("transcribe_models_migrated_v11", false)) {
+            val merged = Defaults.mergeMissingItems(rawTransModels, Defaults.TRANSCRIBE_MODELS)
+            prefs.edit()
+                .putString("model_list2", merged.joinToString("|"))
+                .putBoolean("transcribe_models_migrated_v11", true)
+                .apply()
+            merged
+        } else {
+            rawTransModels
+        }
         val rawHints = splitPipe(prefs.getString("hint_list", null), Defaults.HINTS)
         val hints = if (!prefs.getBoolean("hints_migrated_v2", false)) {
             val merged = Defaults.mergeMissingHints(rawHints)
@@ -122,6 +142,7 @@ object PrefsStore {
             imeAutoStart = prefs.getBoolean("ime_auto_start", true),
             imeAutoReturn = prefs.getBoolean("ime_auto_return", false),
             volumeKeyShortcut = prefs.getBoolean("volume_key_shortcut", false),
+            themeMode = prefs.getString("theme_mode", "dark").orEmpty().ifBlank { "dark" },
             lastLaunchInfo = prefs.getString("last_launch_info", "").orEmpty(),
         )
     }
@@ -185,6 +206,7 @@ object PrefsStore {
             .putBoolean("ime_auto_start", next.imeAutoStart)
             .putBoolean("ime_auto_return", next.imeAutoReturn)
             .putBoolean("volume_key_shortcut", next.volumeKeyShortcut)
+            .putString("theme_mode", next.themeMode)
             .putString("last_launch_info", next.lastLaunchInfo)
             .apply()
     }
@@ -280,6 +302,7 @@ object PrefsStore {
             put("imeAutoStart", s.imeAutoStart)
             put("imeAutoReturn", s.imeAutoReturn)
             put("volumeKeyShortcut", s.volumeKeyShortcut)
+            put("themeMode", s.themeMode)
             put("lastLaunchInfo", s.lastLaunchInfo)
         }
         return JSONObject().apply {
@@ -418,6 +441,7 @@ object PrefsStore {
             readBool("imeAutoStart") { cur = cur.copy(imeAutoStart = it) }
             readBool("imeAutoReturn") { cur = cur.copy(imeAutoReturn = it) }
             readBool("volumeKeyShortcut") { cur = cur.copy(volumeKeyShortcut = it) }
+            readString("themeMode") { if (it.isNotBlank()) cur = cur.copy(themeMode = it.trim()) }
             readString("lastLaunchInfo") { cur = cur.copy(lastLaunchInfo = it) }
 
             require(count > 0) { "В файле не найдено настроек Диктовки TJ" }
