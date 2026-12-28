@@ -39,22 +39,26 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name_settings"
+            android:label="@string/app_name"
             android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Мгновенный запуск/остановка диктовки (для жестов Jieshuo/TalkBack и ярлыков) -->
+        <!-- Мгновенный запуск/остановка диктовки (для жестов Jieshuo и ярлыков) -->
         <activity
             android:name=".DictateActivity"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:finishOnTaskLaunch="true"
             android:label="@string/app_name_dictate"
             android:launchMode="singleTask"
-            android:noHistory="true"
+            android:stateNotNeeded="true"
             android:taskAffinity="com.umedjon.dictationtj.dictate"
             android:theme="@style/Theme.DictationTJ.Transparent">
             <intent-filter>
@@ -67,7 +71,27 @@
             </intent-filter>
         </activity>
 
-        <!-- Служба специальных возможностей для вставки/чтения/редактирования в любом поле -->
+        <!-- Выделенный foreground-сервис микрофона (работает на Android 14–16 и без спецвозможностей) -->
+        <service
+            android:name=".service.DictationForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Встроенная голосовая клавиатура (для пользователей TalkBack и Jieshuo) -->
+        <service
+            android:name=".service.DictationImeService"
+            android:exported="true"
+            android:label="@string/ime_name"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+
+        <!-- Служба специальных возможностей: вставка/чтение, кнопка над клавиатурой и кнопка спецвозможностей -->
         <service
             android:name=".service.DictationAccessibilityService"
             android:exported="true"

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:isDefault="false"
+    android:settingsActivity="com.umedjon.dictationtj.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:icon="@drawable/ic_stat_mic"
+        android:imeSubtypeLocale="ru_RU"
+        android:imeSubtypeMode="voice"
+        android:label="@string/ime_subtype_ru" />
+    <subtype
+        android:icon="@drawable/ic_stat_mic"
+        android:imeSubtypeLocale="tg_TJ"
+        android:imeSubtypeMode="voice"
+        android:label="@string/ime_subtype_tg" />
+    <subtype
+        android:icon="@drawable/ic_stat_mic"
+        android:imeSubtypeLocale="en_US"
+        android:imeSubtypeMode="voice"
+        android:label="@string/ime_subtype_en" />
+</input-method>

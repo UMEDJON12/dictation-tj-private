@@ -53,7 +53,7 @@ services = {
     node.attrib.get(android + "name", "").split(".")[-1]: node
     for node in application.findall("service")
 }
-for sname in ["DictationAccessibilityService", "DictationTileService", "UpdateDownloadService", "UpdateJobService"]:
+for sname in ["DictationForegroundService", "DictationImeService", "DictationAccessibilityService", "DictationTileService", "UpdateDownloadService", "UpdateJobService"]:
     assert sname in services, sname
 
 fingerprint = re.search(r"certificate SHA-256 digest: ([a-f0-9]{64})", cert)[1]
@@ -74,6 +74,8 @@ for line in dex_text.splitlines():
 
 required_classes = [
     "com.umedjon.dictationtj.tinyasr.TinyAsrNative",
+    "com.umedjon.dictationtj.service.DictationForegroundService",
+    "com.umedjon.dictationtj.service.DictationImeService",
     "com.umedjon.dictationtj.service.DictationAccessibilityService",
     "com.umedjon.dictationtj.updates.UpdateCheckWorker",
     "com.umedjon.dictationtj.updates.UpdateInfo",

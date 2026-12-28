@@ -3,7 +3,8 @@
     <string name="app_name">Диктовка TJ</string>
     <string name="app_name_settings">Танзимоти Диктовка TJ</string>
     <string name="app_name_dictate">Оғози диктовка TJ</string>
-    <string name="accessibility_description">Матни гуфташударо ба майдони фаъоли воридкунӣ тавассути TinyASR (офлайн), Gemini Live/Batch ва ElevenLabs ворид мекунад. Бо Jieshuo ва TalkBack кор мекунад.</string>
+    <string name="shortcut_dictate_short">Диктовка</string>
+    <string name="accessibility_description">Матни гуфташударо ба майдони фаъоли воридкунӣ тавассути TinyASR (офлайн), Gemini Live/Batch ва ElevenLabs ворид мекунад. Тугмаи диктовкаро болои клавиатура нишон медиҳад ва бо Jieshuo ва TalkBack кор мекунад.</string>
     <string name="notif_channel_dictation">Диктовка</string>
     <string name="notif_channel_updates">Навсозиҳои барнома</string>
     <string name="notif_recording">Сабти овоз идома дорад...</string>
@@ -12,5 +13,25 @@
     <string name="notif_update_verify">Санҷиши имзо ва SHA-256...</string>
     <string name="notif_update_permission">Иҷозати насб лозим аст</string>
     <string name="notif_update_percent">Боргирӣ %1$d%%</string>
+    <string name="action_stop">Исто</string>
     <string name="cancel">Бекор</string>
+    <string name="ime_name">Вуруди овозии Диктовка TJ</string>
+    <string name="ime_subtype_ru">Овоз (Русӣ)</string>
+    <string name="ime_subtype_tg">Овоз (Тоҷикӣ)</string>
+    <string name="ime_subtype_en">Voice (English)</string>
+    <string name="ime_ready">Диктовка TJ омода аст</string>
+    <string name="ime_start">● Оғози диктовка</string>
+    <string name="ime_stop">■ Истодани сабт</string>
+    <string name="ime_processing">Коркард...</string>
+    <string name="ime_keyboard">⌨ Клавиатура</string>
+    <string name="ime_keyboard_desc">Бозгашт ба клавиатураи қаблӣ</string>
+    <string name="ime_delete">⌫ Нест кардан</string>
+    <string name="ime_delete_desc">Нест кардани калимаи охирин</string>
+    <string name="ime_send">⏎ Ирсол</string>
+    <string name="ime_send_desc">Ирсол ё сатри нав</string>
+    <string name="ime_settings">⚙ Танзим.</string>
+    <string name="ime_settings_desc">Кушодани танзимоти Диктовка TJ</string>
+    <string name="overlay_start_desc">Оғози диктовка TJ</string>
+    <string name="overlay_stop_desc">Истодани диктовка TJ, сабт меравад</string>
+    <string name="overlay_processing_desc">Коркарди овоз Диктовка TJ</string>
 </resources>

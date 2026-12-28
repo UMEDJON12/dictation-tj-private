@@ -101,6 +101,13 @@ object PrefsStore {
             elevenSmartEdit = prefs.getBoolean("elevenlabs_smart_edit", true),
             tinyAsrLastLang = prefs.getString("tinyasr_last_lang", "tg").orEmpty().ifBlank { "tg" },
             lastAudioDir = prefs.getString("last_audio_dir", "").orEmpty(),
+            overlayMode = prefs.getString("overlay_mode", "keyboard").orEmpty().ifBlank { "keyboard" },
+            overlayX = prefs.getInt("overlay_x", 24),
+            overlayY = prefs.getInt("overlay_y", 260),
+            imeAutoStart = prefs.getBoolean("ime_auto_start", true),
+            imeAutoReturn = prefs.getBoolean("ime_auto_return", false),
+            volumeKeyShortcut = prefs.getBoolean("volume_key_shortcut", false),
+            lastLaunchInfo = prefs.getString("last_launch_info", "").orEmpty(),
         )
     }
 
@@ -153,6 +160,13 @@ object PrefsStore {
             .putBoolean("elevenlabs_smart_edit", next.elevenSmartEdit)
             .putString("tinyasr_last_lang", next.tinyAsrLastLang)
             .putString("last_audio_dir", next.lastAudioDir)
+            .putString("overlay_mode", next.overlayMode)
+            .putInt("overlay_x", next.overlayX)
+            .putInt("overlay_y", next.overlayY)
+            .putBoolean("ime_auto_start", next.imeAutoStart)
+            .putBoolean("ime_auto_return", next.imeAutoReturn)
+            .putBoolean("volume_key_shortcut", next.volumeKeyShortcut)
+            .putString("last_launch_info", next.lastLaunchInfo)
             .apply()
     }
 
@@ -190,6 +204,13 @@ object PrefsStore {
             .putString("last_diag_report", report)
             .putString("last_diag_short", shortReport)
             .apply()
+    }
+
+    fun saveLaunchInfo(source: String, result: String) {
+        val now = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val line = "$now [$source] $result"
+        _settings.value = _settings.value.copy(lastLaunchInfo = line)
+        prefs.edit().putString("last_launch_info", line).apply()
     }
 
     private fun loadHistory(): List<HistoryItem> {

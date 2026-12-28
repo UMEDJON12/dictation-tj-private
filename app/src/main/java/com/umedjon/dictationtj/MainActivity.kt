@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +66,7 @@ import com.umedjon.dictationtj.data.HistoryItem
 import com.umedjon.dictationtj.data.LiveLangMode
 import com.umedjon.dictationtj.data.LiveThinkingLevel
 import com.umedjon.dictationtj.data.MicGainMode
+import com.umedjon.dictationtj.data.OverlayMode
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.service.DictationAccessibilityService
 import com.umedjon.dictationtj.service.DictationController
@@ -234,13 +236,26 @@ private fun HomeTab(
             style = MaterialTheme.typography.bodyMedium,
         )
 
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val imeEnabled = remember(a11yConnected, status) {
+            runCatching {
+                val imm = context.getSystemService(InputMethodManager::class.java)
+                imm?.enabledInputMethodList?.any { it.packageName == context.packageName } == true
+            }.getOrDefault(false)
+        }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Активная модель: ${settings.transcribeModel}", fontWeight = FontWeight.SemiBold)
                 Text("Обработка текста: ${if (settings.useAi) settings.geminiModel else "выкл (обычный режим)"}")
+                Text("Микрофон: ${if (hasMic) "разрешён" else "НЕ разрешён"}")
+                if (!hasMic) {
+                    Button(onClick = onStartOrStop, modifier = Modifier.fillMaxWidth()) {
+                        Text("Разрешить микрофон")
+                    }
+                }
                 Text(
-                    if (a11yConnected) "Служба спецвозможностей: включена"
-                    else "Служба спецвозможностей: выключена (нужна для вставки в поля)"
+                    if (a11yConnected) "Спецвозможности: включены (вставка + кнопка над клавиатурой)"
+                    else "Спецвозможности: выключены (нужны для вставки и кнопки над клавиатурой)"
                 )
                 if (!a11yConnected) {
                     OutlinedButton(
@@ -250,6 +265,29 @@ private fun HomeTab(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Включить в спецвозможностях") }
                 }
+                Text(
+                    if (imeEnabled) "Голосовая клавиатура TJ: включена"
+                    else "Голосовая клавиатура TJ: не включена (удобно для TalkBack)"
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (imeEnabled) "Клавиатуры" else "Включить IME") }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { context.getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Выбрать") }
+                }
+                ChoiceRow(
+                    label = "Кнопка диктовки поверх клавиатуры",
+                    current = OverlayMode.entries.find { it.value == settings.overlayMode }?.label ?: settings.overlayMode,
+                    options = OverlayMode.entries.map { it.label to it.value },
+                ) { v -> PrefsStore.update { it.copy(overlayMode = v) } }
             }
         }
 
@@ -323,7 +361,8 @@ private fun HomeTab(
             }
         }
         Text(
-            "Совет для Jieshuo и TalkBack: назначьте на жест запуск приложения «Старт диктовки TJ» — запись будет включаться и останавливаться мгновенно без открытия этого окна.",
+            "Jieshuo: назначьте на жест запуск приложения «Старт диктовки TJ». " +
+                "TalkBack: включите «Голосовой ввод Диктовка TJ» в настройках клавиатур, либо используйте плавающую кнопку над клавиатурой, кнопку специальных возможностей или плитку в шторке.",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -548,6 +587,24 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
             options = Defaults.TIMEOUT_OPTIONS.map { "${it / 1000} с" to it },
         ) { v -> PrefsStore.update { it.copy(timeoutMs = v) } }
 
+        HorizontalDivider()
+
+        Text("Удобство для TalkBack и Jieshuo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        ChoiceRow(
+            label = "Плавающая кнопка диктовки",
+            current = OverlayMode.entries.find { it.value == s.overlayMode }?.label ?: s.overlayMode,
+            options = OverlayMode.entries.map { it.label to it.value },
+        ) { v -> PrefsStore.update { it.copy(overlayMode = v) } }
+        CheckRow("Автостарт записи при открытии клавиатуры «Диктовка TJ»", s.imeAutoStart) { v ->
+            PrefsStore.update { it.copy(imeAutoStart = v) }
+        }
+        CheckRow("Автовозврат к прошлой клавиатуре после вставки", s.imeAutoReturn) { v ->
+            PrefsStore.update { it.copy(imeAutoReturn = v) }
+        }
+        CheckRow("Запуск диктовки удержанием кнопки «Громкость−»", s.volumeKeyShortcut) { v ->
+            PrefsStore.update { it.copy(volumeKeyShortcut = v) }
+        }
+
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onShowCommands, modifier = Modifier.fillMaxWidth()) {
             Text("Список голосовых команд")
@@ -702,12 +759,16 @@ private fun DiagnosticsTab() {
     val context = LocalContext.current
     val report by PrefsStore.diagReport.collectAsState()
     val shortReport by PrefsStore.diagShort.collectAsState()
+    val settings by PrefsStore.settings.collectAsState()
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Диагностика", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (settings.lastLaunchInfo.isNotBlank()) {
+            Text("Последний запуск: ${settings.lastLaunchInfo}", style = MaterialTheme.typography.bodySmall)
+        }
         Text(
             report.ifBlank { "Данных пока нет. Сделайте хотя бы одну диктовку, чтобы увидеть статистику TinyASR / Gemini Live / ElevenLabs." },
             style = MaterialTheme.typography.bodySmall,

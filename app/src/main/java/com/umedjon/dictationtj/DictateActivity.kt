@@ -2,30 +2,100 @@ package com.umedjon.dictationtj
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.service.DictationController
+import com.umedjon.dictationtj.service.DictationUiState
+import com.umedjon.dictationtj.util.TtsHelper
 
-/** Transparent single-tap launcher activity ideal for Jieshuo / TalkBack gestures. */
+/**
+ * Transparent single-tap launcher activity for Jieshuo gestures, app shortcuts, and launchers.
+ * Starts the microphone foreground service before finishing so Android 14–16 never blocks mic
+ * access, and redirects to MainActivity with spoken guidance if a prerequisite is missing.
+ */
 class DictateActivity : Activity() {
+    private var waitingPermission = false
+    private var finishScheduled = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleTrigger("gesture")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!waitingPermission) {
+            finishScheduled = false
+            handleTrigger("gesture")
+        }
+    }
+
+    private fun handleTrigger(source: String) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            waitingPermission = true
+            PrefsStore.saveLaunchInfo(source, "запрос разрешения микрофона")
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
             return
         }
-        DictationController.toggleDictation(this)
-        finish()
+
+        if (DictationController.state.value == DictationUiState.IDLE) {
+            val preflight = DictationController.launchPreflightError()
+            if (preflight != null) {
+                val (msg, targetTab) = preflight
+                PrefsStore.saveLaunchInfo(source, "не готово: $msg")
+                TtsHelper.speak(msg)
+                TtsHelper.toast(msg, long = true)
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        putExtra("tab", targetTab)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                )
+                finishNoAnim()
+                return
+            }
+        }
+
+        DictationController.toggleDictation(this, source = source)
+        scheduleSafeFinish()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        waitingPermission = false
         if (requestCode == REQ_MIC && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            DictationController.toggleDictation(this)
+            handleTrigger("gesture_after_perm")
+        } else {
+            val msg = "Нужно разрешение на микрофон для Диктовки TJ"
+            PrefsStore.saveLaunchInfo("gesture", "нет разрешения на микрофон")
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg, long = true)
+            startActivity(
+                Intent(this, MainActivity::class.java).apply {
+                    putExtra("tab", 0)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+            )
+            finishNoAnim()
         }
+    }
+
+    private fun scheduleSafeFinish() {
+        if (finishScheduled) return
+        finishScheduled = true
+        // Wait one brief frame after startForegroundService() so Android 16 accepts mic FGS eligibility.
+        window.decorView.postDelayed({ finishNoAnim() }, 220L)
+    }
+
+    private fun finishNoAnim() {
         finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     companion object {

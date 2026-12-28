@@ -1,45 +1,324 @@
 package com.umedjon.dictationtj.service
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.ImageButton
+import android.widget.ImageView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.umedjon.dictationtj.DictateActivity
 import com.umedjon.dictationtj.MainActivity
 import com.umedjon.dictationtj.NotificationChannels
 import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.data.PrefsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class DictationAccessibilityService : AccessibilityService() {
     private var draftActive = false
     private var draftBaseText = ""
     private var lastDraftNode: AccessibilityNodeInfo? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var stateJob: Job? = null
+
+    private var windowManager: WindowManager? = null
+    private var overlayButton: ImageButton? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var overlayVisible = false
+    private var keyboardVisible = false
+    private var a11yBtnCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
+
+    private var volDownHandled = false
+    private val volLongPressRunnable = Runnable {
+        if (PrefsStore.settings.value.volumeKeyShortcut) {
+            volDownHandled = true
+            DictationController.toggleDictation(this, source = "volume_key")
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         _connected.value = true
+        windowManager = getSystemService(WindowManager::class.java)
+        registerAccessibilityButton()
+        observeUiState()
+        refreshOverlayVisibility()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Intentionally lightweight: we query focused input node on demand.
+        if (event == null) return
+        val type = event.eventType
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type == AccessibilityEvent.TYPE_VIEW_FOCUSED
+        ) {
+            refreshOverlayVisibility()
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (!PrefsStore.settings.value.volumeKeyShortcut) return false
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0) {
+                        volDownHandled = false
+                        mainHandler.removeCallbacks(volLongPressRunnable)
+                        mainHandler.postDelayed(volLongPressRunnable, 600L)
+                    }
+                    return false
+                }
+                KeyEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(volLongPressRunnable)
+                    if (volDownHandled) {
+                        volDownHandled = false
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(volLongPressRunnable)
+        a11yBtnCallback?.let {
+            runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(it) }
+        }
+        a11yBtnCallback = null
+        stateJob?.cancel()
+        serviceScope.cancel()
+        removeOverlay()
         if (instance === this) instance = null
         _connected.value = false
         super.onDestroy()
     }
+
+    private fun registerAccessibilityButton() {
+        runCatching {
+            val cb = object : AccessibilityButtonController.AccessibilityButtonCallback() {
+                override fun onClicked(controller: AccessibilityButtonController) {
+                    triggerFromAccessibility("a11y_button")
+                }
+            }
+            a11yBtnCallback = cb
+            accessibilityButtonController.registerAccessibilityButtonCallback(cb)
+        }
+    }
+
+    private fun triggerFromAccessibility(source: String) {
+        val hasMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic || (DictationController.state.value == DictationUiState.IDLE && DictationController.launchPreflightError() != null)) {
+            startActivity(Intent(this, DictateActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            return
+        }
+        DictationController.toggleDictation(this, source = source)
+    }
+
+    private fun observeUiState() {
+        stateJob?.cancel()
+        stateJob = serviceScope.launch {
+            launch {
+                DictationController.state.collect {
+                    updateOverlayAppearance(it)
+                    refreshOverlayVisibility()
+                }
+            }
+            launch {
+                PrefsStore.settings.collect {
+                    refreshOverlayVisibility()
+                }
+            }
+        }
+    }
+
+    fun refreshOverlayVisibility() {
+        mainHandler.post {
+            val mode = PrefsStore.settings.value.overlayMode
+            val isImeShown = detectKeyboardWindow()
+            keyboardVisible = isImeShown
+            val shouldShow = when (mode) {
+                "off" -> false
+                "always" -> true
+                else -> isImeShown || DictationController.state.value != DictationUiState.IDLE
+            }
+            if (shouldShow && !overlayVisible) {
+                showOverlay()
+            } else if (!shouldShow && overlayVisible) {
+                removeOverlay()
+            }
+        }
+    }
+
+    private fun detectKeyboardWindow(): Boolean {
+        return runCatching {
+            windows.orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showOverlay() {
+        val wm = windowManager ?: return
+        if (overlayButton != null) return
+
+        val size = dp(56)
+        val s = PrefsStore.settings.value
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.END or Gravity.BOTTOM
+            x = s.overlayX.coerceAtLeast(8)
+            y = s.overlayY.coerceAtLeast(48)
+        }
+
+        val btn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_stat_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(6).toFloat()
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setOnClickListener { triggerFromAccessibility("overlay_button") }
+            setOnLongClickListener {
+                runCatching {
+                    startActivity(Intent(this@DictationAccessibilityService, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                }
+                true
+            }
+        }
+
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        btn.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    dragging = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (downX - ev.rawX).toInt()
+                    val dy = (downY - ev.rawY).toInt()
+                    if (dragging || abs(dx) > dp(10) || abs(dy) > dp(10)) {
+                        dragging = true
+                        lp.x = (startX + dx).coerceAtLeast(4)
+                        lp.y = (startY + dy).coerceAtLeast(24)
+                        runCatching { wm.updateViewLayout(btn, lp) }
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        PrefsStore.update { it.copy(overlayX = lp.x, overlayY = lp.y) }
+                        dragging = false
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
+
+        overlayButton = btn
+        overlayParams = lp
+        updateOverlayAppearance(DictationController.state.value)
+        runCatching {
+            wm.addView(btn, lp)
+            overlayVisible = true
+        }.onFailure {
+            overlayButton = null
+            overlayParams = null
+            overlayVisible = false
+        }
+    }
+
+    private fun updateOverlayAppearance(state: DictationUiState) {
+        val btn = overlayButton ?: return
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(
+                when (state) {
+                    DictationUiState.RECORDING -> Color.parseColor("#D93025")
+                    DictationUiState.PROCESSING -> Color.parseColor("#B06000")
+                    DictationUiState.IDLE -> Color.parseColor("#1B6EF3")
+                }
+            )
+            setStroke(dp(2), Color.WHITE)
+        }
+        btn.background = bg
+        btn.contentDescription = when (state) {
+            DictationUiState.RECORDING -> getString(R.string.overlay_stop_desc)
+            DictationUiState.PROCESSING -> getString(R.string.overlay_processing_desc)
+            DictationUiState.IDLE -> getString(R.string.overlay_start_desc)
+        }
+    }
+
+    private fun removeOverlay() {
+        val btn = overlayButton ?: return
+        runCatching { windowManager?.removeView(btn) }
+        overlayButton = null
+        overlayParams = null
+        overlayVisible = false
+    }
+
+    fun announce(text: String) {
+        if (text.isBlank()) return
+        mainHandler.post {
+            runCatching { overlayButton?.announceForAccessibility(text) }
+        }
+    }
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
+        v.toFloat(),
+        resources.displayMetrics,
+    ).toInt()
 
     fun startForegroundMic(text: String) {
         NotificationChannels.ensure(this)

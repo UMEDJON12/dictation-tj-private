@@ -3,7 +3,8 @@
     <string name="app_name">Диктовка TJ</string>
     <string name="app_name_settings">Настройки Диктовки TJ</string>
     <string name="app_name_dictate">Старт диктовки TJ</string>
-    <string name="accessibility_description">Вставляет, читает и редактирует продиктованный текст в активном поле ввода через TinyASR (офлайн), Gemini Live/Batch и ElevenLabs. Работает с Jieshuo и TalkBack.</string>
+    <string name="shortcut_dictate_short">Диктовка</string>
+    <string name="accessibility_description">Вставляет, читает и редактирует продиктованный текст в активном поле ввода через TinyASR (офлайн), Gemini Live/Batch и ElevenLabs. Показывает кнопку диктовки над клавиатурой и работает с Jieshuo и TalkBack.</string>
     <string name="notif_channel_dictation">Диктовка</string>
     <string name="notif_channel_updates">Обновления приложения</string>
     <string name="notif_recording">Идёт запись речи...</string>
@@ -12,5 +13,25 @@
     <string name="notif_update_verify">Проверка подписи и SHA-256...</string>
     <string name="notif_update_permission">Требуется разрешение на установку</string>
     <string name="notif_update_percent">Загружено %1$d%%</string>
+    <string name="action_stop">Стоп</string>
     <string name="cancel">Отмена</string>
+    <string name="ime_name">Голосовой ввод Диктовка TJ</string>
+    <string name="ime_subtype_ru">Голос (Русский)</string>
+    <string name="ime_subtype_tg">Голос (Тоҷикӣ)</string>
+    <string name="ime_subtype_en">Voice (English)</string>
+    <string name="ime_ready">Диктовка TJ готова</string>
+    <string name="ime_start">● Начать диктовку</string>
+    <string name="ime_stop">■ Остановить запись</string>
+    <string name="ime_processing">Обработка...</string>
+    <string name="ime_keyboard">⌨ Клавиатура</string>
+    <string name="ime_keyboard_desc">Вернуться к предыдущей клавиатуре</string>
+    <string name="ime_delete">⌫ Удалить</string>
+    <string name="ime_delete_desc">Удалить последнее слово</string>
+    <string name="ime_send">⏎ Готово</string>
+    <string name="ime_send_desc">Отправить или перенести строку</string>
+    <string name="ime_settings">⚙ Настр.</string>
+    <string name="ime_settings_desc">Открыть настройки Диктовки TJ</string>
+    <string name="overlay_start_desc">Начать диктовку TJ</string>
+    <string name="overlay_stop_desc">Остановить диктовку TJ, идёт запись</string>
+    <string name="overlay_processing_desc">Обработка речи Диктовка TJ</string>
 </resources>

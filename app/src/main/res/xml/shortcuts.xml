@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_mic"
+        android:shortcutId="toggle_dictation"
+        android:shortcutLongLabel="@string/app_name_dictate"
+        android:shortcutShortLabel="@string/shortcut_dictate_short">
+        <intent
+            android:action="com.umedjon.dictationtj.action.TOGGLE_DICTATION"
+            android:targetClass="com.umedjon.dictationtj.DictateActivity"
+            android:targetPackage="com.umedjon.dictationtj" />
+    </shortcut>
+</shortcuts>

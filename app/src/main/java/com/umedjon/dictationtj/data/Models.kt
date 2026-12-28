@@ -23,6 +23,12 @@ enum class MicGainMode(val value: String, val label: String, val factor: Float) 
     X3("3.0", "3x (+9.5 дБ)", 3.0f),
 }
 
+enum class OverlayMode(val value: String, val label: String) {
+    KEYBOARD("keyboard", "Только при открытой клавиатуре"),
+    ALWAYS("always", "Всегда поверх экрана"),
+    OFF("off", "Выключена"),
+}
+
 enum class EngineKind {
     TINYASR,
     GEMINI_LIVE,
@@ -86,6 +92,13 @@ data class AppSettings(
     val elevenSmartEdit: Boolean = true,
     val tinyAsrLastLang: String = "tg",
     val lastAudioDir: String = "",
+    val overlayMode: String = "keyboard",
+    val overlayX: Int = 24,
+    val overlayY: Int = 260,
+    val imeAutoStart: Boolean = true,
+    val imeAutoReturn: Boolean = false,
+    val volumeKeyShortcut: Boolean = false,
+    val lastLaunchInfo: String = "",
 )
 
 object Defaults {

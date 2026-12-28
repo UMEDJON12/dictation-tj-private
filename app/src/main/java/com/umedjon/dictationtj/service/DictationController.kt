@@ -68,16 +68,45 @@ object DictationController {
     private var lastWavFile: File? = null
     private var lastDraftWritten = ""
 
-    fun toggleDictation(context: Context) {
+    fun launchPreflightError(): Pair<String, Int>? {
+        val s = PrefsStore.settings.value
+        if (!s.useAi || !s.recordTranscribe) return null
+        return when (Defaults.engineOf(s.transcribeModel)) {
+            EngineKind.TINYASR -> {
+                val missing = TinyAsrModels.missingForModel(s.transcribeModel)
+                if (missing.isNotEmpty()) {
+                    val names = missing.joinToString(", ") { it.label }
+                    "Пакеты TinyASR не скачаны: $names. Откройте настройки и нажмите «Скачать пакеты TinyASR»." to 0
+                } else null
+            }
+            EngineKind.GEMINI_LIVE, EngineKind.GEMINI_BATCH -> {
+                if (s.apiKey.isBlank()) {
+                    "Нет сохранённого API-ключа Gemini. Введите его в настройках." to 1
+                } else null
+            }
+            EngineKind.ELEVENLABS_LIVE, EngineKind.ELEVENLABS_BATCH -> {
+                if (s.elevenLabsKey.isBlank()) {
+                    "Нет сохранённого API-ключа ElevenLabs. Введите его в настройках." to 1
+                } else null
+            }
+        }
+    }
+
+    fun toggleDictation(context: Context, source: String = "app") {
         val app = context.applicationContext
         val s = PrefsStore.settings.value
         when (_state.value) {
-            DictationUiState.RECORDING -> stopRecording()
+            DictationUiState.RECORDING -> {
+                PrefsStore.saveLaunchInfo(source, "остановка записи")
+                stopRecording()
+            }
             DictationUiState.PROCESSING -> {
+                PrefsStore.saveLaunchInfo(source, "идёт обработка")
                 TtsHelper.speak("Обработка ещё выполняется")
                 TtsHelper.vibrate(150)
             }
             DictationUiState.IDLE -> {
+                PrefsStore.saveLaunchInfo(source, "старт (${if (!s.useAi || !s.recordTranscribe) "Android" else s.transcribeModel})")
                 if (!s.useAi || !s.recordTranscribe) {
                     startStandardSpeechRecognizer(app)
                 } else {
@@ -87,47 +116,41 @@ object DictationController {
         }
     }
 
+    private fun startMicForeground(context: Context, text: String) {
+        val fgsOk = DictationForegroundService.start(context, text)
+        if (!fgsOk) {
+            DictationAccessibilityService.instance?.startForegroundMic(text)
+        }
+    }
+
+    private fun stopMicForeground(context: Context) {
+        DictationForegroundService.stop(context)
+        DictationAccessibilityService.instance?.stopForegroundMic()
+    }
+
     private fun startRecording(context: Context) {
         val s = PrefsStore.settings.value
         val engine = Defaults.engineOf(s.transcribeModel)
 
         // Pre-flight checks
-        when (engine) {
-            EngineKind.TINYASR -> {
-                val missing = TinyAsrModels.missingForModel(s.transcribeModel)
-                if (missing.isNotEmpty()) {
-                    val names = missing.joinToString(", ") { it.label }
-                    val msg = "Пакеты TinyASR не скачаны: $names. Откройте настройки и нажмите «Скачать пакеты TinyASR»."
-                    _statusMessage.value = msg
-                    TtsHelper.speak(msg)
-                    TtsHelper.vibrate(250)
-                    return
-                }
-            }
-            EngineKind.GEMINI_LIVE, EngineKind.GEMINI_BATCH -> {
-                if (s.apiKey.isBlank()) {
-                    val msg = "Нет сохранённого API-ключа Gemini. Введите его в настройках."
-                    _statusMessage.value = msg
-                    TtsHelper.speak(msg)
-                    return
-                }
-            }
-            EngineKind.ELEVENLABS_LIVE, EngineKind.ELEVENLABS_BATCH -> {
-                if (s.elevenLabsKey.isBlank()) {
-                    val msg = "Нет сохранённого API-ключа ElevenLabs. Введите его в настройках."
-                    _statusMessage.value = msg
-                    TtsHelper.speak(msg)
-                    return
-                }
-            }
+        val preflight = launchPreflightError()
+        if (preflight != null) {
+            val msg = preflight.first
+            _statusMessage.value = msg
+            TtsHelper.speak(msg)
+            TtsHelper.toast(msg, long = true)
+            TtsHelper.vibrate(250)
+            return
         }
 
         _state.value = DictationUiState.RECORDING
         _statusMessage.value = "Запись (${s.transcribeModel})..."
         lastDraftWritten = ""
-        DictationAccessibilityService.instance?.startForegroundMic("Запись речи (${s.transcribeModel})")
+        startMicForeground(context, "Запись речи (${s.transcribeModel})")
         if (s.liveRealtimeInsert || engine == EngineKind.TINYASR) {
-            DictationAccessibilityService.instance?.beginDraft()
+            if (DictationImeService.instance?.hasActiveInput() != true) {
+                DictationAccessibilityService.instance?.beginDraft()
+            }
         } else {
             DictationAccessibilityService.instance?.resetDraft()
         }
@@ -144,10 +167,12 @@ object DictationController {
                     }.onFailure { err ->
                         TtsHelper.postMain {
                             recorder.stop()
+                            stopMicForeground(context)
                             _state.value = DictationUiState.IDLE
                             val msg = "Ошибка запуска TinyASR: ${err.message}"
                             _statusMessage.value = msg
                             TtsHelper.speak(msg)
+                            TtsHelper.toast(msg, long = true)
                         }
                     }
                 }
@@ -205,7 +230,7 @@ object DictationController {
                     _statusMessage.value = "Обработка..."
                     TtsHelper.playClick()
                     TtsHelper.vibrate(80)
-                    DictationAccessibilityService.instance?.stopForegroundMic()
+                    stopMicForeground(context)
                 }
 
                 when (engine) {
@@ -280,8 +305,9 @@ object DictationController {
                 TtsHelper.postMain {
                     _state.value = DictationUiState.IDLE
                     _statusMessage.value = msg
-                    DictationAccessibilityService.instance?.stopForegroundMic()
+                    stopMicForeground(context)
                     TtsHelper.speak(msg)
+                    TtsHelper.toast(msg, long = true)
                     TtsHelper.vibrate(250)
                 }
             }
@@ -310,7 +336,12 @@ object DictationController {
         lastDraftWritten = preview
         TtsHelper.postMain {
             if (mute) TtsHelper.duckBriefly()
-            DictationAccessibilityService.instance?.updateDraft(preview)
+            val ime = DictationImeService.instance
+            if (ime != null && ime.hasActiveInput()) {
+                ime.updateDraft(preview)
+            } else {
+                DictationAccessibilityService.instance?.updateDraft(preview)
+            }
         }
     }
 
@@ -337,6 +368,7 @@ object DictationController {
     private fun handleFinalText(context: Context, rawText: String, skipCommands: Boolean = false) {
         val text = rawText.trim()
         if (text.isEmpty()) {
+            DictationImeService.instance?.resetDraft()
             DictationAccessibilityService.instance?.resetDraft()
             _state.value = DictationUiState.IDLE
             _statusMessage.value = "Нет текста в ответе"
@@ -347,6 +379,7 @@ object DictationController {
         if (!skipCommands) {
             val action = VoiceCommandProcessor.match(text)
             if (action != null) {
+                DictationImeService.instance?.resetDraft()
                 DictationAccessibilityService.instance?.resetDraft()
                 _state.value = DictationUiState.IDLE
                 executeCommand(context, action)
@@ -361,7 +394,7 @@ object DictationController {
                 val res = GeminiClient.processText(text, "0", s)
                 TtsHelper.postMain {
                     res.fold(
-                        onSuccess = { out -> deliverText(out + s.aiEndSymbols, replaceAll = s.chatMode) },
+                        onSuccess = { out -> deliverText(context, out + s.aiEndSymbols, replaceAll = s.chatMode) },
                         onFailure = { e ->
                             _state.value = DictationUiState.IDLE
                             _statusMessage.value = "Ошибка ИИ: ${e.message}"
@@ -371,21 +404,30 @@ object DictationController {
                 }
             }
         } else {
-            deliverText(text + s.aiEndSymbols, replaceAll = false)
+            deliverText(context, text + s.aiEndSymbols, replaceAll = false)
         }
     }
 
-    private fun deliverText(finalText: String, replaceAll: Boolean) {
+    private fun deliverText(context: Context, finalText: String, replaceAll: Boolean) {
         val s = PrefsStore.settings.value
         _lastTranscript.value = finalText
         _state.value = DictationUiState.IDLE
         _statusMessage.value = "Готово (${finalText.length} симв.)"
 
+        val ime = DictationImeService.instance
         val svc = DictationAccessibilityService.instance
-        if (svc != null) {
-            val ok = svc.commitFinal(finalText, replaceAll = replaceAll)
-            if (!ok) copyToClipboard(svc, finalText)
-            if (s.autoSend && ok) svc.clickSendButton()
+        var inserted = false
+        if (ime != null && ime.hasActiveInput()) {
+            inserted = ime.commitFinal(finalText, replaceAll = replaceAll)
+        }
+        if (!inserted && svc != null) {
+            inserted = svc.commitFinal(finalText, replaceAll = replaceAll)
+            if (!inserted) copyToClipboard(svc, finalText)
+            if (s.autoSend && inserted) svc.clickSendButton()
+        }
+        if (!inserted && svc == null) {
+            copyToClipboard(context, finalText)
+            TtsHelper.toast("Скопировано в буфер обмена")
         }
         TtsHelper.speak(finalText, delayMs = if (s.autoSend) 300L else 0L)
         TtsHelper.vibrate(80)
@@ -423,8 +465,8 @@ object DictationController {
                 TtsHelper.speak(msg)
             }
             VoiceCommandProcessor.Action.MeasureNoise -> measureNoise()
-            VoiceCommandProcessor.Action.EditField -> processActiveField("2")
-            VoiceCommandProcessor.Action.ProcessField -> processActiveField("1")
+            VoiceCommandProcessor.Action.EditField -> processActiveField(context, "2")
+            VoiceCommandProcessor.Action.ProcessField -> processActiveField(context, "1")
             VoiceCommandProcessor.Action.ReadField -> {
                 val txt = DictationAccessibilityService.instance?.getCurrentFieldText().orEmpty()
                 TtsHelper.speak(txt.ifEmpty { "Текст пуст" })
@@ -453,7 +495,7 @@ object DictationController {
                     val res = GeminiClient.processText(action.rawText, "0", s)
                     TtsHelper.postMain {
                         res.fold(
-                            onSuccess = { deliverText(it, replaceAll = false) },
+                            onSuccess = { deliverText(context, it, replaceAll = false) },
                             onFailure = { TtsHelper.speak("Ошибка эмодзи: ${it.message}") }
                         )
                     }
@@ -483,7 +525,7 @@ object DictationController {
         }
     }
 
-    private fun processActiveField(mode: String) {
+    private fun processActiveField(context: Context, mode: String) {
         val s = PrefsStore.settings.value
         val txt = DictationAccessibilityService.instance?.getCurrentFieldText().orEmpty()
         if (txt.isBlank()) {
@@ -499,7 +541,7 @@ object DictationController {
             val res = GeminiClient.processText(txt, mode, s)
             TtsHelper.postMain {
                 res.fold(
-                    onSuccess = { deliverText(it, replaceAll = true) },
+                    onSuccess = { deliverText(context, it, replaceAll = true) },
                     onFailure = { e ->
                         _state.value = DictationUiState.IDLE
                         TtsHelper.speak("Ошибка обработки: ${e.message}")
@@ -703,14 +745,14 @@ object DictationController {
                         val r = GeminiClient.processText(raw, "0", s)
                         TtsHelper.postMain {
                             r.fold(
-                                onSuccess = { deliverText(it + s.aiEndSymbols, replaceAll = s.chatMode) },
+                                onSuccess = { deliverText(context, it + s.aiEndSymbols, replaceAll = s.chatMode) },
                                 onFailure = { e -> _state.value = DictationUiState.IDLE; TtsHelper.speak("Ошибка: ${e.message}") }
                             )
                         }
                     }
                 } else {
                     val fmt = (if (s.lowerCaseSend) raw.lowercase() else raw.replaceFirstChar { it.titlecase() }) + s.endSymbols
-                    deliverText(fmt, replaceAll = false)
+                    deliverText(context, fmt, replaceAll = false)
                 }
             }
             override fun onError(error: Int) {

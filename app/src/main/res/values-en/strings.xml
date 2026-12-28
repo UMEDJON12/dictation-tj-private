@@ -3,7 +3,8 @@
     <string name="app_name">Dictation TJ</string>
     <string name="app_name_settings">Dictation TJ Settings</string>
     <string name="app_name_dictate">Start Dictation TJ</string>
-    <string name="accessibility_description">Inserts, reads, and edits dictated text in the active input field using native TinyASR (offline), Gemini Live/Batch, and ElevenLabs. Compatible with Jieshuo and TalkBack.</string>
+    <string name="shortcut_dictate_short">Dictate</string>
+    <string name="accessibility_description">Inserts, reads, and edits dictated text in the active input field using native TinyASR (offline), Gemini Live/Batch, and ElevenLabs. Shows a dictation button above the keyboard and works with Jieshuo and TalkBack.</string>
     <string name="notif_channel_dictation">Dictation</string>
     <string name="notif_channel_updates">App updates</string>
     <string name="notif_recording">Recording speech...</string>
@@ -12,5 +13,25 @@
     <string name="notif_update_verify">Verifying signature and SHA-256...</string>
     <string name="notif_update_permission">Install permission required</string>
     <string name="notif_update_percent">Downloaded %1$d%%</string>
+    <string name="action_stop">Stop</string>
     <string name="cancel">Cancel</string>
+    <string name="ime_name">Dictation TJ Voice Input</string>
+    <string name="ime_subtype_ru">Voice (Russian)</string>
+    <string name="ime_subtype_tg">Voice (Tajik)</string>
+    <string name="ime_subtype_en">Voice (English)</string>
+    <string name="ime_ready">Dictation TJ ready</string>
+    <string name="ime_start">● Start dictation</string>
+    <string name="ime_stop">■ Stop recording</string>
+    <string name="ime_processing">Processing...</string>
+    <string name="ime_keyboard">⌨ Keyboard</string>
+    <string name="ime_keyboard_desc">Switch back to previous keyboard</string>
+    <string name="ime_delete">⌫ Delete</string>
+    <string name="ime_delete_desc">Delete last word</string>
+    <string name="ime_send">⏎ Done</string>
+    <string name="ime_send_desc">Send or new line</string>
+    <string name="ime_settings">⚙ Settings</string>
+    <string name="ime_settings_desc">Open Dictation TJ settings</string>
+    <string name="overlay_start_desc">Start Dictation TJ</string>
+    <string name="overlay_stop_desc">Stop Dictation TJ, recording</string>
+    <string name="overlay_processing_desc">Processing speech Dictation TJ</string>
 </resources>
