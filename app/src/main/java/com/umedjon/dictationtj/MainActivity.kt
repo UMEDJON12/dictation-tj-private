@@ -78,9 +78,8 @@ import com.umedjon.dictationtj.service.DictationAccessibilityService
 import com.umedjon.dictationtj.service.DictationController
 import com.umedjon.dictationtj.service.DictationUiState
 import com.umedjon.dictationtj.tinyasr.TinyAsrModels
-import com.umedjon.dictationtj.updates.UpdateStage
-import com.umedjon.dictationtj.updates.UpdateState
-import com.umedjon.dictationtj.updates.Updates
+import com.umedjon.dictationtj.updates.AppUpdates
+import com.umedjon.dictationtj.updates.PublicUpdateFiles
 import com.umedjon.dictationtj.util.AudioUtils
 import com.umedjon.dictationtj.util.TtsHelper
 import java.io.File
@@ -88,6 +87,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val selectedTab = mutableIntStateOf(0)
     private val showCommands = mutableStateOf(false)
+    private var settingsOpened = false
 
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) DictationController.toggleDictation(this)
@@ -113,7 +113,8 @@ class MainActivity : ComponentActivity() {
         // or ACTION_MAIN+CATEGORY_LAUNCHER (or ACTION_MAIN without extras).
         // Redirect anything except explicit settings intents straight to DictateActivity!
         if (!explicitSettings && !fromAndroidSettings) {
-            com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
+            settingsOpened = true
+        com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
                 "main_redirect",
                 "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
             )
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
             overridePendingTransition(0, 0)
             return
         }
+        settingsOpened = true
         com.umedjon.dictationtj.data.PrefsStore.saveLaunchInfo(
             "settings_open",
             "act=${act.ifEmpty { "null" }} cats=${cats.ifEmpty { "-" }} ref=${ref.ifEmpty { "-" }}"
@@ -153,6 +155,27 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (settingsOpened) {
+            AppUpdates.resumed(this)
+        }
+    }
+
+    override fun onDestroy() {
+        if (settingsOpened) {
+            AppUpdates.detach(this)
+        }
+        super.onDestroy()
+    }
+
+    @Deprecated("Forwarding runtime permissions to AppUpdates")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == AppUpdates.STORAGE_PERMISSION) AppUpdates.storagePermissionResult(this)
+        if (requestCode == AppUpdates.NOTIF_PERMISSION) AppUpdates.notificationPermissionResult(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -882,56 +905,87 @@ private fun DiagnosticsTab() {
 @Composable
 private fun UpdatesTab() {
     val context = LocalContext.current
-    val state by Updates.state.collectAsState()
+    val activity = context as? MainActivity
+    val autoCheck by AppUpdates.autoCheckEnabled.collectAsState()
+    val downloading by AppUpdates.activeDownloadUi.collectAsState()
+    val statusText by AppUpdates.uiStatusText.collectAsState()
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Обновления приложения", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Текущая версия: ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})")
 
-        when (val st = state) {
-            UpdateState.Idle -> Text("Нажмите «Проверить обновления».")
-            UpdateState.Checking -> {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text("Проверка обновлений...")
-            }
-            is UpdateState.UpToDate -> Text("Установлена последняя версия (${st.versionName}).")
-            is UpdateState.Available -> {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Доступна версия ${st.info.versionName}", fontWeight = FontWeight.Bold)
-                        Text(st.info.notes())
-                        Button(onClick = { Updates.download(context, st.info) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Скачать и установить")
-                        }
+        CheckRow(
+            label = "Автоматически проверять обновления",
+            checked = autoCheck,
+        ) { enabled ->
+            AppUpdates.setAutoCheckEnabled(context, enabled)
+        }
+        Text(
+            "При входе и раз в минуту, пока Диктовка TJ открыта. Уже найденная новая версия показывается сразу (без push-уведомлений).",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        if (downloading) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        statusText.ifBlank { "Идёт скачивание обновления…" },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { if (activity != null) AppUpdates.reopenProgress(activity) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Показать прогресс") }
+                        OutlinedButton(
+                            onClick = { AppUpdates.cancelActiveDownload() },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Отмена") }
                     }
                 }
             }
-            is UpdateState.Downloading -> {
-                val label = when (st.stage) {
-                    UpdateStage.PREPARING -> "Подготовка..."
-                    UpdateStage.DOWNLOADING -> "Скачивание: ${st.percent.coerceAtLeast(0)}%"
-                    UpdateStage.VERIFYING -> "Проверка SHA-256 и подписи..."
-                    UpdateStage.WAITING -> "Ожидание разрешения..."
-                }
-                Text(label, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                if (st.percent >= 0) LinearProgressIndicator(progress = { st.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { Updates.cancelDownload() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Отмена")
-                }
-            }
-            is UpdateState.Installing -> Text("Запуск установщика Android...")
-            is UpdateState.Installed -> Text("Обновление ${st.versionName} установлено.")
-            is UpdateState.Failed -> Text("Ошибка (${st.reason}). Попробуйте ещё раз.")
+        } else if (statusText.isNotBlank()) {
+            Text(
+                statusText,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
 
         Button(
-            onClick = { Updates.checkAsync(context, manual = true) },
+            onClick = { if (activity != null) AppUpdates.check(activity, manual = true) },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Проверить обновления") }
+
+        OutlinedButton(
+            onClick = { if (activity != null) AppUpdates.installSaved(activity) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Установить скачанное обновление") }
+
+        OutlinedButton(
+            onClick = { if (activity != null) PublicUpdateFiles.openFolder(activity) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Открыть папку обновлений") }
+
+        Text(
+            "${PublicUpdateFiles.FOLDER}. APK остаются после установки; их можно удалить самостоятельно.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Установленная версия: ${BuildConfig.VERSION_NAME} (код ${BuildConfig.VERSION_CODE})",
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Обновления скачиваются только с вашего согласия.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }
 

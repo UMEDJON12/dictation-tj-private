@@ -7,11 +7,19 @@ object TinyAsrNative {
     var loaded: Boolean = false
         private set
 
+    @Volatile
+    var loadError: String = ""
+        private set
+
     init {
-        loaded = runCatching {
+        loaded = try {
             System.loadLibrary("tinyasr_jni")
+            loadError = ""
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            loadError = "${t::class.java.simpleName}:${t.message ?: "unknown"}"
+            false
+        }
     }
 
     external fun version(): Int

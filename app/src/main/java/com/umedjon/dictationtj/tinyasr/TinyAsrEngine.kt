@@ -57,7 +57,7 @@ object TinyAsrEngine {
     private val firstEvents = mutableListOf<String>()
 
     fun ensureLoaded(mode: String): Long = synchronized(lock) {
-        if (!TinyAsrNative.loaded) error("Нативная библиотека libtinyasr_jni.so не загружена")
+        if (!TinyAsrNative.loaded) error("Нативная библиотека libtinyasr_jni.so не загружена (${TinyAsrNative.loadError})")
         val needTg = mode == "tg" || mode == "auto"
         val needEnRu = mode == "ru-en" || mode == "auto"
         val needLid = mode == "auto"

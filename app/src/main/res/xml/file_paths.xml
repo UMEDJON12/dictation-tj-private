@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_audio" path="share/" />
+    <cache-path name="app_updates" path="app-update-share/" />
     <files-path name="history_audio" path="history/" />
 </paths>

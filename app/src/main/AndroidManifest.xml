@@ -118,7 +118,12 @@
             </intent-filter>
         </service>
 
-        <!-- Автообновления (стандарт SmartVoice TJ) -->
+        <!-- Автообновления (стандарт SmartVoice TJ, без push-уведомлений) -->
+        <activity
+            android:name=".updates.UpdateActionActivity"
+            android:exported="false"
+            android:theme="@style/Theme.DictationTJ.Transparent" />
+
         <service
             android:name=".updates.UpdateDownloadService"
             android:exported="false"
