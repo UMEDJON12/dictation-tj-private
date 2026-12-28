@@ -67,6 +67,7 @@ import com.umedjon.dictationtj.data.LiveLangMode
 import com.umedjon.dictationtj.data.LiveThinkingLevel
 import com.umedjon.dictationtj.data.MicGainMode
 import com.umedjon.dictationtj.data.OverlayMode
+import com.umedjon.dictationtj.data.OverlayPosition
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.service.DictationAccessibilityService
 import com.umedjon.dictationtj.service.DictationController
@@ -237,12 +238,6 @@ private fun HomeTab(
         )
 
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val imeEnabled = remember(a11yConnected, status) {
-            runCatching {
-                val imm = context.getSystemService(InputMethodManager::class.java)
-                imm?.enabledInputMethodList?.any { it.packageName == context.packageName } == true
-            }.getOrDefault(false)
-        }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Активная модель: ${settings.transcribeModel}", fontWeight = FontWeight.SemiBold)
@@ -254,8 +249,8 @@ private fun HomeTab(
                     }
                 }
                 Text(
-                    if (a11yConnected) "Спецвозможности: включены (вставка + кнопка над клавиатурой)"
-                    else "Спецвозможности: выключены (нужны для вставки и кнопки над клавиатурой)"
+                    if (a11yConnected) "Спецвозможности: включены (вставка текста + кнопка «Диктовка» над Gboard)"
+                    else "Спецвозможности: выключены (включите для вставки текста и кнопки над Gboard)"
                 )
                 if (!a11yConnected) {
                     OutlinedButton(
@@ -266,28 +261,21 @@ private fun HomeTab(
                     ) { Text("Включить в спецвозможностях") }
                 }
                 Text(
-                    if (imeEnabled) "Голосовая клавиатура TJ: включена"
-                    else "Голосовая клавиатура TJ: не включена (удобно для TalkBack)"
+                    "Gboard остаётся вашей основной клавиатурой — менять её НЕ нужно.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (imeEnabled) "Клавиатуры" else "Включить IME") }
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { context.getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Выбрать") }
-                }
                 ChoiceRow(
-                    label = "Кнопка диктовки поверх клавиатуры",
+                    label = "Кнопка «Диктовка» над клавиатурой",
                     current = OverlayMode.entries.find { it.value == settings.overlayMode }?.label ?: settings.overlayMode,
                     options = OverlayMode.entries.map { it.label to it.value },
                 ) { v -> PrefsStore.update { it.copy(overlayMode = v) } }
+                if (settings.overlayMode != "off") {
+                    ChoiceRow(
+                        label = "Место кнопки над клавиатурой",
+                        current = OverlayPosition.entries.find { it.value == settings.overlayPosition }?.label ?: settings.overlayPosition,
+                        options = OverlayPosition.entries.map { it.label to it.value },
+                    ) { v -> PrefsStore.update { it.copy(overlayPosition = v, overlayCustomPos = false) } }
+                }
             }
         }
 
@@ -361,8 +349,8 @@ private fun HomeTab(
             }
         }
         Text(
-            "Jieshuo: назначьте на жест запуск приложения «Старт диктовки TJ». " +
-                "TalkBack: включите «Голосовой ввод Диктовка TJ» в настройках клавиатур, либо используйте плавающую кнопку над клавиатурой, кнопку специальных возможностей или плитку в шторке.",
+            "Jieshuo: назначьте на жест запуск приложения «Диктовка TJ» — оно сразу включит/остановит запись БЕЗ открытия этого окна (для настроек есть ярлык «Настройки Диктовки TJ»). " +
+                "TalkBack: менять Gboard не нужно — при открытии любой клавиатуры прямо над ней автоматически появится кнопка «Диктовка».",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -591,18 +579,43 @@ private fun SettingsTab(onShowCommands: () -> Unit) {
 
         Text("Удобство для TalkBack и Jieshuo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         ChoiceRow(
-            label = "Плавающая кнопка диктовки",
+            label = "Плавающая кнопка «Диктовка»",
             current = OverlayMode.entries.find { it.value == s.overlayMode }?.label ?: s.overlayMode,
             options = OverlayMode.entries.map { it.label to it.value },
         ) { v -> PrefsStore.update { it.copy(overlayMode = v) } }
-        CheckRow("Автостарт записи при открытии клавиатуры «Диктовка TJ»", s.imeAutoStart) { v ->
-            PrefsStore.update { it.copy(imeAutoStart = v) }
-        }
-        CheckRow("Автовозврат к прошлой клавиатуре после вставки", s.imeAutoReturn) { v ->
-            PrefsStore.update { it.copy(imeAutoReturn = v) }
+        ChoiceRow(
+            label = "Место кнопки над клавиатурой",
+            current = OverlayPosition.entries.find { it.value == s.overlayPosition }?.label ?: s.overlayPosition,
+            options = OverlayPosition.entries.map { it.label to it.value },
+        ) { v -> PrefsStore.update { it.copy(overlayPosition = v, overlayCustomPos = false) } }
+        if (s.overlayCustomPos) {
+            OutlinedButton(
+                onClick = { PrefsStore.update { it.copy(overlayCustomPos = false) } },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Сбросить позицию кнопки над клавиатурой") }
         }
         CheckRow("Запуск диктовки удержанием кнопки «Громкость−»", s.volumeKeyShortcut) { v ->
             PrefsStore.update { it.copy(volumeKeyShortcut = v) }
+        }
+        Text(
+            "Необязательно: дополнительная голосовая клавиатура (НЕ заменяет Gboard):",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } },
+                modifier = Modifier.weight(1f),
+            ) { Text("Клавиатуры") }
+            OutlinedButton(
+                onClick = { runCatching { context.getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() } },
+                modifier = Modifier.weight(1f),
+            ) { Text("Выбрать") }
+        }
+        CheckRow("Автостарт записи в голосовой клавиатуре TJ", s.imeAutoStart) { v ->
+            PrefsStore.update { it.copy(imeAutoStart = v) }
+        }
+        CheckRow("Автовозврат к Gboard после вставки", s.imeAutoReturn) { v ->
+            PrefsStore.update { it.copy(imeAutoReturn = v) }
         }
 
         Spacer(Modifier.height(6.dp))

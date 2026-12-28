@@ -102,6 +102,8 @@ object PrefsStore {
             tinyAsrLastLang = prefs.getString("tinyasr_last_lang", "tg").orEmpty().ifBlank { "tg" },
             lastAudioDir = prefs.getString("last_audio_dir", "").orEmpty(),
             overlayMode = prefs.getString("overlay_mode", "keyboard").orEmpty().ifBlank { "keyboard" },
+            overlayPosition = prefs.getString("overlay_position", "top_right").orEmpty().ifBlank { "top_right" },
+            overlayCustomPos = prefs.getBoolean("overlay_custom_pos", false),
             overlayX = prefs.getInt("overlay_x", 24),
             overlayY = prefs.getInt("overlay_y", 260),
             imeAutoStart = prefs.getBoolean("ime_auto_start", true),
@@ -161,6 +163,8 @@ object PrefsStore {
             .putString("tinyasr_last_lang", next.tinyAsrLastLang)
             .putString("last_audio_dir", next.lastAudioDir)
             .putString("overlay_mode", next.overlayMode)
+            .putString("overlay_position", next.overlayPosition)
+            .putBoolean("overlay_custom_pos", next.overlayCustomPos)
             .putInt("overlay_x", next.overlayX)
             .putInt("overlay_y", next.overlayY)
             .putBoolean("ime_auto_start", next.imeAutoStart)

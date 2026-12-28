@@ -4,6 +4,7 @@
     <string name="app_name_settings">Танзимоти Диктовка TJ</string>
     <string name="app_name_dictate">Оғози диктовка TJ</string>
     <string name="shortcut_dictate_short">Диктовка</string>
+    <string name="shortcut_settings_short">Танзимот</string>
     <string name="accessibility_description">Матни гуфташударо ба майдони фаъоли воридкунӣ тавассути TinyASR (офлайн), Gemini Live/Batch ва ElevenLabs ворид мекунад. Тугмаи диктовкаро болои клавиатура нишон медиҳад ва бо Jieshuo ва TalkBack кор мекунад.</string>
     <string name="notif_channel_dictation">Диктовка</string>
     <string name="notif_channel_updates">Навсозиҳои барнома</string>
@@ -34,4 +35,7 @@
     <string name="overlay_start_desc">Оғози диктовка TJ</string>
     <string name="overlay_stop_desc">Истодани диктовка TJ, сабт меравад</string>
     <string name="overlay_processing_desc">Коркарди овоз Диктовка TJ</string>
+    <string name="overlay_btn_idle">● Диктовка</string>
+    <string name="overlay_btn_recording">■ Исто</string>
+    <string name="overlay_btn_processing">…</string>
 </resources>

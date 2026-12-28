@@ -29,6 +29,12 @@ enum class OverlayMode(val value: String, val label: String) {
     OFF("off", "Выключена"),
 }
 
+enum class OverlayPosition(val value: String, val label: String) {
+    TOP_RIGHT("top_right", "Над клавиатурой справа"),
+    TOP_CENTER("top_center", "Над клавиатурой по центру"),
+    TOP_LEFT("top_left", "Над клавиатурой слева"),
+}
+
 enum class EngineKind {
     TINYASR,
     GEMINI_LIVE,
@@ -93,6 +99,8 @@ data class AppSettings(
     val tinyAsrLastLang: String = "tg",
     val lastAudioDir: String = "",
     val overlayMode: String = "keyboard",
+    val overlayPosition: String = "top_right",
+    val overlayCustomPos: Boolean = false,
     val overlayX: Int = 24,
     val overlayY: Int = 260,
     val imeAutoStart: Boolean = true,

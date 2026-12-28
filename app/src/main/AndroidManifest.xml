@@ -35,28 +35,13 @@
         android:theme="@style/Theme.DictationTJ"
         android:usesCleartextTraffic="false">
 
-        <!-- Главный экран настроек, истории, диагностики и обновлений -->
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:launchMode="singleTop">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
-        </activity>
-
-        <!-- Мгновенный запуск/остановка диктовки (для жестов Jieshuo и ярлыков) -->
+        <!-- ПЕРВЫЙ MAIN/LAUNCHER: жест Jieshuo и getLaunchIntentForPackage() запускают диктовку сразу без окна -->
         <activity
             android:name=".DictateActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:finishOnTaskLaunch="true"
-            android:label="@string/app_name_dictate"
+            android:label="@string/app_name"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
             android:taskAffinity="com.umedjon.dictationtj.dictate"
@@ -69,6 +54,21 @@
                 <action android:name="com.umedjon.dictationtj.action.TOGGLE_DICTATION" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Отдельный ярлык настроек, истории, диагностики и обновлений -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name_settings"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
 
         <!-- Выделенный foreground-сервис микрофона (работает на Android 14–16 и без спецвозможностей) -->
@@ -77,7 +77,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Встроенная голосовая клавиатура (для пользователей TalkBack и Jieshuo) -->
+        <!-- Необязательная голосовая клавиатура (НЕ заменяет Gboard) -->
         <service
             android:name=".service.DictationImeService"
             android:exported="true"
@@ -91,7 +91,7 @@
                 android:resource="@xml/method" />
         </service>
 
-        <!-- Служба специальных возможностей: вставка/чтение, кнопка над клавиатурой и кнопка спецвозможностей -->
+        <!-- Служба специальных возможностей: вставка/чтение, кнопка ровно НАД клавиатурой Gboard и кнопка спецвозможностей -->
         <service
             android:name=".service.DictationAccessibilityService"
             android:exported="true"

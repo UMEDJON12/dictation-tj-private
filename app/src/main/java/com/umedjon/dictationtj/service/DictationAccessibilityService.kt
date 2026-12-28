@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -22,8 +23,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.ImageButton
-import android.widget.ImageView
+import android.widget.Button
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.umedjon.dictationtj.DictateActivity
@@ -52,10 +52,10 @@ class DictationAccessibilityService : AccessibilityService() {
     private var stateJob: Job? = null
 
     private var windowManager: WindowManager? = null
-    private var overlayButton: ImageButton? = null
+    private var overlayButton: Button? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayVisible = false
-    private var keyboardVisible = false
+    private val delayedOverlayRefresh = Runnable { refreshOverlayVisibility() }
     private var a11yBtnCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
 
     private var volDownHandled = false
@@ -84,6 +84,9 @@ class DictationAccessibilityService : AccessibilityService() {
             type == AccessibilityEvent.TYPE_VIEW_FOCUSED
         ) {
             refreshOverlayVisibility()
+            // Re-check once after Gboard/IME finishes animating into its final height.
+            mainHandler.removeCallbacks(delayedOverlayRefresh)
+            mainHandler.postDelayed(delayedOverlayRefresh, 200L)
         }
     }
 
@@ -115,6 +118,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(volLongPressRunnable)
+        mainHandler.removeCallbacks(delayedOverlayRefresh)
         a11yBtnCallback?.let {
             runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(it) }
         }
@@ -171,51 +175,104 @@ class DictationAccessibilityService : AccessibilityService() {
     fun refreshOverlayVisibility() {
         mainHandler.post {
             val mode = PrefsStore.settings.value.overlayMode
-            val isImeShown = detectKeyboardWindow()
-            keyboardVisible = isImeShown
+            val imeRect = findKeyboardBounds()
             val shouldShow = when (mode) {
                 "off" -> false
                 "always" -> true
-                else -> isImeShown || DictationController.state.value != DictationUiState.IDLE
+                else -> imeRect != null || DictationController.state.value != DictationUiState.IDLE
             }
-            if (shouldShow && !overlayVisible) {
-                showOverlay()
-            } else if (!shouldShow && overlayVisible) {
+            if (shouldShow) {
+                if (!overlayVisible) {
+                    showOverlay(imeRect)
+                } else {
+                    positionOverlay(imeRect)
+                }
+            } else if (overlayVisible) {
                 removeOverlay()
             }
         }
     }
 
-    private fun detectKeyboardWindow(): Boolean {
+    /** Returns the on-screen bounds of the active IME (Gboard, Samsung, SwiftKey, etc.), or null if closed. */
+    private fun findKeyboardBounds(): Rect? {
         return runCatching {
-            windows.orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        }.getOrDefault(false)
+            val imeWin = windows.orEmpty().firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                ?: return@runCatching null
+            val r = Rect()
+            imeWin.getBoundsInScreen(r)
+            if (r.height() > dp(60)) r else null
+        }.getOrNull()
+    }
+
+    private fun computeOverlayXY(imeRect: Rect?, btnWidth: Int, btnHeight: Int): Pair<Int, Int> {
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels
+        val screenH = dm.heightPixels
+        val margin = dp(10)
+        val topSafe = dp(48)
+        val bottomSafe = dp(84)
+        val s = PrefsStore.settings.value
+
+        val defaultX = when (s.overlayPosition) {
+            "top_left" -> margin
+            "top_center" -> ((screenW - btnWidth) / 2).coerceAtLeast(margin)
+            else -> (screenW - btnWidth - margin).coerceAtLeast(margin)
+        }
+        val x = if (s.overlayCustomPos) s.overlayX.coerceIn(4, (screenW - btnWidth - 4).coerceAtLeast(4)) else defaultX
+
+        // Always anchor right ABOVE the real top edge of Gboard when open, never covering keys!
+        val y = if (imeRect != null) {
+            val aboveIme = imeRect.top - btnHeight - dp(8)
+            val chosen = if (s.overlayCustomPos) s.overlayY.coerceAtMost(aboveIme) else aboveIme
+            chosen.coerceIn(topSafe, (screenH - btnHeight - margin).coerceAtLeast(topSafe))
+        } else if (s.overlayCustomPos) {
+            s.overlayY.coerceIn(topSafe, (screenH - btnHeight - bottomSafe).coerceAtLeast(topSafe))
+        } else {
+            (screenH - btnHeight - bottomSafe).coerceAtLeast(topSafe)
+        }
+        return x to y
+    }
+
+    private fun positionOverlay(imeRect: Rect?) {
+        val btn = overlayButton ?: return
+        val lp = overlayParams ?: return
+        val wm = windowManager ?: return
+        val bw = if (btn.width > 0) btn.width else lp.width.coerceAtLeast(dp(124))
+        val bh = if (btn.height > 0) btn.height else lp.height.coerceAtLeast(dp(48))
+        val (nx, ny) = computeOverlayXY(imeRect, bw, bh)
+        if (lp.x != nx || lp.y != ny) {
+            lp.x = nx
+            lp.y = ny
+            runCatching { wm.updateViewLayout(btn, lp) }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun showOverlay() {
+    private fun showOverlay(imeRect: Rect?) {
         val wm = windowManager ?: return
         if (overlayButton != null) return
 
-        val size = dp(56)
-        val s = PrefsStore.settings.value
+        val width = dp(132)
+        val height = dp(48)
+        val (ix, iy) = computeOverlayXY(imeRect, width, height)
         val lp = WindowManager.LayoutParams(
-            size,
-            size,
+            width,
+            height,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.END or Gravity.BOTTOM
-            x = s.overlayX.coerceAtLeast(8)
-            y = s.overlayY.coerceAtLeast(48)
+            gravity = Gravity.TOP or Gravity.START
+            x = ix
+            y = iy
         }
 
-        val btn = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_stat_mic)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            elevation = dp(6).toFloat()
+        val btn = Button(this).apply {
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            elevation = dp(8).toFloat()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             setOnClickListener { triggerFromAccessibility("overlay_button") }
             setOnLongClickListener {
@@ -244,19 +301,20 @@ class DictationAccessibilityService : AccessibilityService() {
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (downX - ev.rawX).toInt()
-                    val dy = (downY - ev.rawY).toInt()
+                    val dx = (ev.rawX - downX).toInt()
+                    val dy = (ev.rawY - downY).toInt()
                     if (dragging || abs(dx) > dp(10) || abs(dy) > dp(10)) {
                         dragging = true
-                        lp.x = (startX + dx).coerceAtLeast(4)
-                        lp.y = (startY + dy).coerceAtLeast(24)
+                        val dm = resources.displayMetrics
+                        lp.x = (startX + dx).coerceIn(4, (dm.widthPixels - width - 4).coerceAtLeast(4))
+                        lp.y = (startY + dy).coerceIn(dp(48), (dm.heightPixels - height - dp(16)).coerceAtLeast(dp(48)))
                         runCatching { wm.updateViewLayout(btn, lp) }
                         true
                     } else false
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
-                        PrefsStore.update { it.copy(overlayX = lp.x, overlayY = lp.y) }
+                        PrefsStore.update { it.copy(overlayCustomPos = true, overlayX = lp.x, overlayY = lp.y) }
                         dragging = false
                         true
                     } else false
@@ -281,7 +339,8 @@ class DictationAccessibilityService : AccessibilityService() {
     private fun updateOverlayAppearance(state: DictationUiState) {
         val btn = overlayButton ?: return
         val bg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
             setColor(
                 when (state) {
                     DictationUiState.RECORDING -> Color.parseColor("#D93025")
@@ -292,6 +351,11 @@ class DictationAccessibilityService : AccessibilityService() {
             setStroke(dp(2), Color.WHITE)
         }
         btn.background = bg
+        btn.text = when (state) {
+            DictationUiState.RECORDING -> getString(R.string.overlay_btn_recording)
+            DictationUiState.PROCESSING -> getString(R.string.overlay_btn_processing)
+            DictationUiState.IDLE -> getString(R.string.overlay_btn_idle)
+        }
         btn.contentDescription = when (state) {
             DictationUiState.RECORDING -> getString(R.string.overlay_stop_desc)
             DictationUiState.PROCESSING -> getString(R.string.overlay_processing_desc)

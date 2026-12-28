@@ -4,6 +4,7 @@
     <string name="app_name_settings">Dictation TJ Settings</string>
     <string name="app_name_dictate">Start Dictation TJ</string>
     <string name="shortcut_dictate_short">Dictate</string>
+    <string name="shortcut_settings_short">Settings</string>
     <string name="accessibility_description">Inserts, reads, and edits dictated text in the active input field using native TinyASR (offline), Gemini Live/Batch, and ElevenLabs. Shows a dictation button above the keyboard and works with Jieshuo and TalkBack.</string>
     <string name="notif_channel_dictation">Dictation</string>
     <string name="notif_channel_updates">App updates</string>
@@ -34,4 +35,7 @@
     <string name="overlay_start_desc">Start Dictation TJ</string>
     <string name="overlay_stop_desc">Stop Dictation TJ, recording</string>
     <string name="overlay_processing_desc">Processing speech Dictation TJ</string>
+    <string name="overlay_btn_idle">● Dictate</string>
+    <string name="overlay_btn_recording">■ Stop</string>
+    <string name="overlay_btn_processing">…</string>
 </resources>
