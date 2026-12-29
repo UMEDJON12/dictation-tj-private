@@ -134,15 +134,18 @@ object GeminiClient {
                         val content = step.optJSONArray("content") ?: continue
                         for (j in 0 until content.length()) {
                             val p = content.optJSONObject(j) ?: continue
-                            if (p.optString("type") == "text" && p.has("text")) return@runCatching p.getString("text").trim()
+                            if (p.optString("type") == "text" && p.has("text")) {
+                                return@runCatching Defaults.cleanTranscriptNoiseTags(p.getString("text"))
+                            }
                         }
                     }
                 }
                 error("Текст не найден в interactions ответе")
             } else {
-                val text = data.optJSONArray("candidates")?.optJSONObject(0)
+                val rawText = data.optJSONArray("candidates")?.optJSONObject(0)
                     ?.optJSONObject("content")?.optJSONArray("parts")
-                    ?.optJSONObject(0)?.optString("text").orEmpty().trim()
+                    ?.optJSONObject(0)?.optString("text").orEmpty()
+                val text = Defaults.cleanTranscriptNoiseTags(rawText)
                 if (text.isEmpty()) error("Пустой ответ от Gemini")
                 text
             }
@@ -215,10 +218,10 @@ object GeminiClient {
             call.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (resp.isSuccessful) {
-                    val out = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
+                    val rawOut = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
                         ?.optJSONObject("content")?.optJSONArray("parts")
                         ?.optJSONObject(0)?.optString("text").orEmpty()
-                        .trim().trim('"', '\'')
+                    val out = Defaults.cleanAiText(rawOut)
                     if (out.isEmpty()) error("Пустой ответ от модели")
                     if (attempt > 0) PrefsStore.update { it.copy(geminiModel = curModel) }
                     return@runCatching out

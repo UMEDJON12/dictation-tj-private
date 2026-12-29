@@ -85,6 +85,10 @@ class RecorderEngine {
             val chunkMs = (chunkShorts * 1000L) / sr
 
             try {
+                if (settings.soundEnabled && settings.soundVolume >= 10) {
+                    runCatching { Thread.sleep(90L) }
+                    if (!recording.get()) return@Thread
+                }
                 recorder.startRecording()
                 while (recording.get()) {
                     val read = recorder.read(buf, 0, chunkShorts)

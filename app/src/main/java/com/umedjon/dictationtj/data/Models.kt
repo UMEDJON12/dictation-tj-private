@@ -257,8 +257,48 @@ object Defaults {
         "Remove filler sounds (uh, um, э-э, а-а, мм) and accidental word repetitions, fix punctuation and capitalization. " +
             "Strictly preserve original languages and scripts (keep Tajik in Cyrillic, Russian in Cyrillic, English in Latin). Do not translate or summarize."
 
+    private val BIDI_REGEX = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
+    private val THINK_BLOCK_REGEX = Regex("<think>.*?</think>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val NOISE_TAG_REGEX = Regex("\\[[^\\]]{1,40}\\]")
+    private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
+
     fun normalizeHint(s: String): String =
-        s.trim().trimEnd { it.isWhitespace() || it == '…' || it == '.' }.lowercase()
+        s.replace(BIDI_REGEX, "")
+            .trim()
+            .trimEnd { it.isWhitespace() || it == '…' || it == '.' }
+            .lowercase()
+
+    fun needsLeadingSpace(before: String, next: String): Boolean {
+        if (before.isEmpty() || next.isEmpty()) return false
+        val lastChar = before.last()
+        if (lastChar.isWhitespace()) return false
+        val firstChar = next.first()
+        if (firstChar.isWhitespace()) return false
+        return firstChar !in ",.!?;:)"
+    }
+
+    fun cleanAiText(raw: String): String {
+        var out = raw.replace(THINK_BLOCK_REGEX, "").trim()
+        val quotePairs = listOf('"' to '"', '«' to '»', '“' to '”')
+        var stripped = true
+        while (stripped && out.length >= 2) {
+            stripped = false
+            for ((open, close) in quotePairs) {
+                if (out.first() == open && out.last() == close) {
+                    out = out.substring(1, out.length - 1).trim()
+                    stripped = true
+                    break
+                }
+            }
+        }
+        return out
+    }
+
+    fun cleanTranscriptNoiseTags(raw: String): String =
+        raw.replace(NOISE_TAG_REGEX, "")
+            .replace(MULTI_SPACE_REGEX, " ")
+            .replace(Regex(" *\\n *"), "\n")
+            .trim()
 
     fun isHintText(text: String, hints: List<String>): Boolean {
         val norm = normalizeHint(text)

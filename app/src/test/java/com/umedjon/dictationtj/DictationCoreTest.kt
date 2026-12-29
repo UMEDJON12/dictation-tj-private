@@ -335,4 +335,45 @@ class DictationCoreTest {
         assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = null, showCommandsExtra = true))
         assertTrue(MainActivity.isExplicitSettingsIntentFlags(action = null, pickAudioExtra = true))
     }
+
+    @Test
+    fun needsLeadingSpaceHandlesBoundaries() {
+        assertTrue(Defaults.needsLeadingSpace("Привет", "мир"))
+        assertTrue(Defaults.needsLeadingSpace("123", "abc"))
+        assertTrue(Defaults.needsLeadingSpace("Привет.", "Как"))
+        assertFalse(Defaults.needsLeadingSpace("Привет ", "мир"))
+        assertFalse(Defaults.needsLeadingSpace("Привет\n", "мир"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", ", мир"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", "."))
+        assertFalse(Defaults.needsLeadingSpace("Привет", "!"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", "?"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", ";"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", ":"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", ")"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", " мир"))
+        assertFalse(Defaults.needsLeadingSpace("", "мир"))
+        assertFalse(Defaults.needsLeadingSpace("Привет", ""))
+    }
+
+    @Test
+    fun normalizeHintStripsBidiMarkers() {
+        assertEquals("сообщение", Defaults.normalizeHint("\u200EСообщение\u200F"))
+        assertEquals("паём", Defaults.normalizeHint("\u202AПаём…\u202C"))
+        assertEquals("message", Defaults.normalizeHint("\u2066Message...\u2069"))
+    }
+
+    @Test
+    fun cleanAiTextStripsThinkBlocksAndOuterQuotes() {
+        assertEquals("Привет, мир!", Defaults.cleanAiText("<think>\nразмышления\n</think>\n«Привет, мир!»"))
+        assertEquals("Чистый текст", Defaults.cleanAiText("  <THINK>step 1</THINK>  \"Чистый текст\"  "))
+        assertEquals("Hello", Defaults.cleanAiText("“Hello”"))
+        assertEquals("Без кавычек", Defaults.cleanAiText("  Без кавычек  "))
+    }
+
+    @Test
+    fun cleanTranscriptNoiseTagsRemovesBracketsAndCollapsesSpaces() {
+        assertEquals("Привет мир", Defaults.cleanTranscriptNoiseTags("[laughter] Привет   [музыка] мир [шум]"))
+        assertEquals("Салом, чӣ хел?", Defaults.cleanTranscriptNoiseTags("[music] Салом, [applause] чӣ хел?"))
+        assertEquals("Первая строка\nВторая строка", Defaults.cleanTranscriptNoiseTags("[intro] Первая строка\n  [pause] Вторая строка"))
+    }
 }

@@ -1,6 +1,5 @@
 package com.umedjon.dictationtj.service
 
-import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -18,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -81,7 +81,9 @@ class DictationAccessibilityService : AccessibilityService() {
     private var lastImeVisible = false
     private val delayedOverlayRefresh = Runnable { refreshOverlayVisibility() }
     private val autoFocusOverlayRunnable = Runnable { focusOverlayButtonNow() }
-    private var a11yBtnCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
+    private var recentEditableNode: AccessibilityNodeInfo? = null
+    private var recentEditableAtMs: Long = 0L
+    private var pendingHintLearnRunnable: Runnable? = null
 
     private var volDownHandled = false
     private val volLongPressRunnable = Runnable {
@@ -96,7 +98,6 @@ class DictationAccessibilityService : AccessibilityService() {
         instance = this
         _connected.value = true
         windowManager = getSystemService(WindowManager::class.java)
-        registerAccessibilityButton()
         observeUiState()
         refreshOverlayVisibility()
     }
@@ -104,6 +105,16 @@ class DictationAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val type = event.eventType
+        if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+            type == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+        ) {
+            val editable = runCatching { event.source?.let { resolveEditableNear(it) } }.getOrNull()
+            if (editable != null) {
+                recentEditableNode = editable
+                recentEditableAtMs = SystemClock.elapsedRealtime()
+                scheduleHintLearn(editable)
+            }
+        }
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             type == AccessibilityEvent.TYPE_VIEW_FOCUSED
@@ -145,10 +156,9 @@ class DictationAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(volLongPressRunnable)
         mainHandler.removeCallbacks(delayedOverlayRefresh)
         mainHandler.removeCallbacks(autoFocusOverlayRunnable)
-        a11yBtnCallback?.let {
-            runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(it) }
-        }
-        a11yBtnCallback = null
+        pendingHintLearnRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHintLearnRunnable = null
+        recentEditableNode = null
         stateJob?.cancel()
         serviceScope.cancel()
         dismissModalOverlay(restoreInputFocus = false)
@@ -158,16 +168,29 @@ class DictationAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun registerAccessibilityButton() {
-        runCatching {
-            val cb = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-                override fun onClicked(controller: AccessibilityButtonController) {
-                    triggerFromAccessibility("a11y_button")
+    private fun scheduleHintLearn(node: AccessibilityNodeInfo) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (!PrefsStore.settings.value.detectHints) return
+        pendingHintLearnRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            if (Build.VERSION.SDK_INT < 33) return@Runnable
+            if (!PrefsStore.settings.value.detectHints) return@Runnable
+            runCatching {
+                if (!node.refresh()) return@runCatching
+                if (node.isPassword) return@runCatching
+                val txt = node.text?.toString().orEmpty()
+                if (txt.isBlank() || txt.length > 80) return@runCatching
+                val ic = inputMethod?.currentInputConnection ?: return@runCatching
+                val surrounding = ic.getSurroundingText(1, 1, 0)
+                if (surrounding != null && surrounding.text.isNullOrEmpty()) {
+                    val pkg = node.packageName?.toString().orEmpty()
+                    val viewId = node.viewIdResourceName.orEmpty()
+                    PrefsStore.learnHint(pkg, viewId, txt)
                 }
             }
-            a11yBtnCallback = cb
-            accessibilityButtonController.registerAccessibilityButtonCallback(cb)
         }
+        pendingHintLearnRunnable = runnable
+        mainHandler.postDelayed(runnable, 250L)
     }
 
     private fun triggerFromAccessibility(source: String) {
@@ -461,7 +484,7 @@ class DictationAccessibilityService : AccessibilityService() {
             if (mode == "button") {
                 focusOverlayButtonNow()
             } else {
-                focusInputNodeNow(forceReread = true)
+                focusInputNodeNow()
             }
         }, delayMs)
     }
@@ -475,19 +498,11 @@ class DictationAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun focusInputNodeNow(forceReread: Boolean = false) {
+    private fun focusInputNodeNow() {
         val node = findEditableNode() ?: return
         runCatching {
             if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (forceReread) {
-                node.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
-                mainHandler.postDelayed({
-                    runCatching {
-                        node.refresh()
-                        node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-                    }
-                }, 70L)
-            } else {
+            if (!node.isAccessibilityFocused) {
                 node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
             }
         }
@@ -1178,6 +1193,13 @@ class DictationAccessibilityService : AccessibilityService() {
             }
         }
 
+        // 2.5) Recently focused editable node handoff window
+        val recent = recentEditableNode
+        if (recent != null && SystemClock.elapsedRealtime() - recentEditableAtMs <= FOCUS_HANDOFF_MS) {
+            val alive = runCatching { recent.refresh() && recent.isVisibleToUser }.getOrDefault(false)
+            if (alive) return recent
+        }
+
         // 3) Traverse active root, then remaining app windows (excluding IME / system UI)
         val searchRoots = buildList {
             if (activeRoot != null) add(activeRoot)
@@ -1210,8 +1232,18 @@ class DictationAccessibilityService : AccessibilityService() {
     private fun isShowingHint(node: AccessibilityNodeInfo): Boolean {
         val s = PrefsStore.settings.value
         if (!s.detectHints) return false
+        if (runCatching { node.isShowingHintText }.getOrDefault(false)) return true
         val txt = node.text?.toString().orEmpty()
-        return Defaults.isHintText(txt, s.hints)
+        if (txt.isEmpty()) return false
+        val hintAttr = runCatching { node.hintText?.toString().orEmpty() }.getOrDefault("")
+        if (hintAttr.isNotEmpty()) {
+            val normHint = Defaults.normalizeHint(hintAttr)
+            if (normHint.isNotEmpty() && Defaults.normalizeHint(txt) == normHint) return true
+        }
+        if (Defaults.isHintText(txt, s.hints)) return true
+        val pkg = runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
+        val viewId = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("")
+        return PrefsStore.isLearnedHint(pkg, viewId, txt)
     }
 
     fun getCurrentFieldText(): String? {
@@ -1230,7 +1262,28 @@ class DictationAccessibilityService : AccessibilityService() {
         val node = lastDraftNode?.takeIf { runCatching { it.refresh() }.getOrDefault(false) } ?: findEditableNode() ?: return false
         lastDraftNode = node
         val full = compose(draftBaseText, preview)
-        return setNodeText(node, full, keepFocus = true, allowFallback = false)
+        return setNodeText(node, full, keepFocus = false, allowFallback = false)
+    }
+
+    private fun tryCommitViaInputConnection(node: AccessibilityNodeInfo, finalText: String): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || !node.isEditable) return false
+        return runCatching {
+            val ic = inputMethod?.currentInputConnection ?: return@runCatching false
+            val surrounding = ic.getSurroundingText(32, 0, 0)
+            val before = if (surrounding != null) {
+                val raw = surrounding.text?.toString().orEmpty()
+                if (surrounding.selectionStart in 0..raw.length) {
+                    raw.substring(0, surrounding.selectionStart)
+                } else {
+                    raw
+                }
+            } else {
+                ""
+            }
+            val toInsert = if (Defaults.needsLeadingSpace(before, finalText)) " $finalText" else finalText
+            ic.commitText(toInsert, 1, null)
+            true
+        }.getOrDefault(false)
     }
 
     fun commitFinal(finalText: String, replaceAll: Boolean = false): Boolean {
@@ -1239,9 +1292,16 @@ class DictationAccessibilityService : AccessibilityService() {
             resetDraft()
             return false
         }
+        val wasDraftActive = draftActive
+        if (!wasDraftActive && !replaceAll && Build.VERSION.SDK_INT >= 33) {
+            if (tryCommitViaInputConnection(node, finalText)) {
+                resetDraft()
+                return true
+            }
+        }
         val targetText = when {
             replaceAll -> finalText
-            draftActive -> compose(draftBaseText, finalText)
+            wasDraftActive -> compose(draftBaseText, finalText)
             isShowingHint(node) -> finalText
             else -> compose(node.text?.toString().orEmpty(), finalText)
         }
@@ -1369,6 +1429,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     companion object {
         const val FG_NOTIF_ID = 44
+        private const val FOCUS_HANDOFF_MS = 900L
 
         @Volatile
         var instance: DictationAccessibilityService? = null

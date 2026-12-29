@@ -44,7 +44,8 @@
             android:launchMode="singleTask"
             android:noHistory="true"
             android:taskAffinity="com.umedjon.dictationtj.mic"
-            android:theme="@style/Theme.DictationTJ.NoDisplay">
+            android:theme="@style/Theme.DictationTJ.NoDisplay"
+            android:windowSoftInputMode="stateUnchanged">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

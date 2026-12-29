@@ -16,6 +16,8 @@ import java.util.Locale
 object PrefsStore {
     private const val PREFS_NAME = "dictation_tj_prefs"
     private const val MAX_HISTORY = 10
+    private const val KEY_LEARNED_HINTS = "learned_hints"
+    private const val MAX_LEARNED_HINTS = 300
 
     private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
@@ -447,6 +449,30 @@ object PrefsStore {
             require(count > 0) { "В файле не найдено настроек Диктовки TJ" }
             cur to count
         }
+    }
+
+    fun learnHint(pkg: String, viewId: String, rawText: String) {
+        val norm = Defaults.normalizeHint(rawText)
+        if (norm.isEmpty()) return
+        val entry = "${pkg.trim()}|${viewId.trim()}|$norm"
+        val current = prefs.getStringSet(KEY_LEARNED_HINTS, emptySet()).orEmpty().toMutableSet()
+        if (current.contains(entry)) return
+        if (current.size >= MAX_LEARNED_HINTS) {
+            val it = current.iterator()
+            while (current.size >= MAX_LEARNED_HINTS && it.hasNext()) {
+                it.next()
+                it.remove()
+            }
+        }
+        current.add(entry)
+        prefs.edit().putStringSet(KEY_LEARNED_HINTS, HashSet(current)).apply()
+    }
+
+    fun isLearnedHint(pkg: String, viewId: String, rawText: String): Boolean {
+        val norm = Defaults.normalizeHint(rawText)
+        if (norm.isEmpty()) return false
+        val entry = "${pkg.trim()}|${viewId.trim()}|$norm"
+        return prefs.getStringSet(KEY_LEARNED_HINTS, emptySet()).orEmpty().contains(entry)
     }
 
     fun resetAll() {

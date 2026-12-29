@@ -93,8 +93,9 @@ object ElevenLabsClient {
             val text = if (edited != null && edited.optString("kind") == "transcript" && edited.has("text")) {
                 edited.getString("text")
             } else data.optString("text")
-            if (text.isBlank()) error("Пустой ответ ElevenLabs")
-            text.trim()
+            val cleaned = Defaults.cleanTranscriptNoiseTags(text)
+            if (cleaned.isEmpty()) error("Пустой ответ ElevenLabs")
+            cleaned
         }
     }
 }
@@ -245,7 +246,9 @@ class ElevenLabsLiveClient(
         finished = true
         timerHandler.removeCallbacks(finishRunnable)
         if (pendingCommitted.isNotEmpty() && finalParts.isEmpty()) finalParts.add(pendingCommitted)
-        val out = finalParts.joinToString(" ").trim().ifEmpty { lastInterim.trim() }
+        val out = Defaults.cleanTranscriptNoiseTags(
+            finalParts.joinToString(" ").trim().ifEmpty { lastInterim.trim() }
+        )
         val elapsed = if (endRequestedAt > 0L) (System.currentTimeMillis() - endRequestedAt).coerceAtLeast(0L) else 0L
         val diag = buildString {
             appendLine("Движок: ElevenLabs Scribe Realtime (нативный OkHttp WebSocket)")
