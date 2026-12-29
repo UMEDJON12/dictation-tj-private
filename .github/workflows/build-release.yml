@@ -357,7 +357,7 @@ jobs:
               print(tree)
               assert "flagRequestAccessibilityButton" not in tree, "flagRequestAccessibilityButton must not be present"
               # flagInputMethodEditor = 0x8000, flagReportViewIds = 0x10
-              fm = re.search(r"accessibilityFlags\(0x[0-9a-f]+\)=\(type 0x11\)(0x[0-9a-f]+)", tree)
+              fm = re.search(r"accessibilityFlags\(0x[0-9a-f]+\)=(?:\(type 0x11\))?(0x[0-9a-f]+)", tree)
               assert fm, "accessibilityFlags not found in xmltree"
               flags = int(fm.group(1), 16)
               print(f"accessibilityFlags={hex(flags)} (IME={(flags & 0x8000) != 0}, ReportViewIds={(flags & 0x10) != 0}, A11yBtn={(flags & 0x100) != 0})")
