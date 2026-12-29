@@ -347,7 +347,7 @@ jobs:
           assert dictate is not None, "DictateActivity not found in manifest"
           wsm = dictate.attrib.get(android + "windowSoftInputMode")
           print(f"DictateActivity windowSoftInputMode={wsm}")
-          assert wsm in ("stateUnchanged", "0x0", "0x00000000", "0"), f"Unexpected windowSoftInputMode: {wsm}"
+          assert wsm in ("stateUnchanged", "0x1", "0x00000001", "1"), f"Unexpected windowSoftInputMode: {wsm}"
           res_text = Path(res_path).read_text(errors="replace")
           m = re.search(r"resource\s+0x[0-9a-f]+\s+xml/dictation_accessibility.*?\n\s+\(\)\s+\(file\)\s+(\S+)", res_text, re.S)
           if m:
