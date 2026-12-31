@@ -300,6 +300,8 @@ object TinyAsrEngine {
 
     fun lidCandidates(mode: String, liveLangMode: String): String = when {
         mode == "ru-en" -> "ru,en"
+        mode == "auto" && liveLangMode == "RU" -> "ru"
+        mode == "auto" && liveLangMode == "TG" -> "tg,fa"
         mode == "auto" && liveLangMode == "TG_RU" -> "tg,fa,ru"
         else -> "tg,fa,ru,en"
     }

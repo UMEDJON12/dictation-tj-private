@@ -310,6 +310,8 @@ class DictationCoreTest {
 
     @Test
     fun tinyAsrLidCandidatesMatchesLiveLangMode() {
+        assertEquals("ru", TinyAsrEngine.lidCandidates("auto", "RU"))
+        assertEquals("tg,fa", TinyAsrEngine.lidCandidates("auto", "TG"))
         assertEquals("tg,fa,ru", TinyAsrEngine.lidCandidates("auto", "TG_RU"))
         assertEquals("tg,fa,ru,en", TinyAsrEngine.lidCandidates("auto", "TG_RU_EN"))
         assertEquals("tg,fa,ru,en", TinyAsrEngine.lidCandidates("auto", "AUTO"))
