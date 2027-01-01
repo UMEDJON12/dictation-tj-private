@@ -35,9 +35,9 @@
     <string name="overlay_start_desc">Начать диктовку TJ</string>
     <string name="overlay_stop_desc">Остановить диктовку TJ, идёт запись</string>
     <string name="overlay_processing_desc">Обработка речи Диктовка TJ</string>
-    <string name="overlay_btn_idle">● Диктовка</string>
-    <string name="overlay_btn_recording">■ Стоп</string>
-    <string name="overlay_btn_processing">…</string>
+    <string name="overlay_btn_idle">Диктовка</string>
+    <string name="overlay_btn_recording">Стоп</string>
+    <string name="overlay_btn_processing">Обработка…</string>
     <string name="overlay_state_idle">Готово к записи</string>
     <string name="overlay_state_recording">Запись идёт</string>
     <string name="overlay_state_processing">Обработка</string>
@@ -76,4 +76,14 @@
     <string name="backup_restored">Настройки восстановлены (%1$d)</string>
     <string name="backup_save_error">Не удалось сохранить настройки: %1$s</string>
     <string name="backup_restore_error">Не удалось восстановить настройки: %1$s</string>
+    <string name="pref_live_fast_translate">Быстрый голосовой перевод (gemini-4-live-translate)</string>
+    <string name="list_move_top_desc">Переместить в начало: %1$s</string>
+    <string name="list_move_up_desc">Переместить вверх: %1$s</string>
+    <string name="list_move_down_desc">Переместить вниз: %1$s</string>
+    <string name="list_delete_desc">Удалить: %1$s</string>
+    <string name="overlay_settings_title">Настройки</string>
+    <string name="overlay_open_app">Открыть приложение</string>
+    <string name="overlay_live_diagnostics">Диагностика Live</string>
+    <string name="overlay_copy">Копировать</string>
+    <string name="overlay_copied">Скопировано</string>
 </resources>

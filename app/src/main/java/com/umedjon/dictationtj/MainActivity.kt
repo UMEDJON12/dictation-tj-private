@@ -726,6 +726,9 @@ private fun SettingsTab(
             options = s.languagesOrder.map { it to it },
         ) { v -> PrefsStore.promoteLanguage(v) }
         CheckRow("Включить перевод", s.enableTranslation) { v -> PrefsStore.update { it.copy(enableTranslation = v) } }
+        CheckRow(stringResource(R.string.pref_live_fast_translate), s.liveFastTranslate) { v ->
+            PrefsStore.update { it.copy(liveFastTranslate = v) }
+        }
         CheckRow("Добавлять смайлики", s.addEmojis) { v -> PrefsStore.update { it.copy(addEmojis = v) } }
         ChoiceRow(
             label = "Тип смайликов",
@@ -1193,28 +1196,56 @@ private fun ManageListDialog(
                     }, modifier = Modifier.weight(1f)) { Text("Сброс") }
                 }
                 list.forEachIndexed { idx, name ->
+                    val moveTopDesc = stringResource(R.string.list_move_top_desc, name)
+                    val moveUpDesc = stringResource(R.string.list_move_up_desc, name)
+                    val moveDownDesc = stringResource(R.string.list_move_down_desc, name)
+                    val deleteDesc = stringResource(R.string.list_delete_desc, name)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text("${idx + 1}. $name", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = {
-                            if (idx > 0) {
-                                val m = list.toMutableList()
-                                m[idx] = m[idx - 1].also { m[idx - 1] = m[idx] }
-                                list = m; onSave(list)
-                            }
-                        }) { Text("↑") }
-                        TextButton(onClick = {
-                            if (idx < list.lastIndex) {
-                                val m = list.toMutableList()
-                                m[idx] = m[idx + 1].also { m[idx + 1] = m[idx] }
-                                list = m; onSave(list)
-                            }
-                        }) { Text("↓") }
-                        TextButton(onClick = {
-                            if (list.size > 1) {
-                                list = list.filterIndexed { i, _ -> i != idx }.toMutableList()
-                                onSave(list)
-                            }
-                        }) { Text("✕") }
+                        TextButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val m = list.toMutableList()
+                                    val item = m.removeAt(idx)
+                                    m.add(0, item)
+                                    list = m; onSave(list)
+                                }
+                            },
+                            enabled = idx > 0,
+                            modifier = Modifier.semantics { contentDescription = moveTopDesc },
+                        ) { Text("⤒") }
+                        TextButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val m = list.toMutableList()
+                                    m[idx] = m[idx - 1].also { m[idx - 1] = m[idx] }
+                                    list = m; onSave(list)
+                                }
+                            },
+                            enabled = idx > 0,
+                            modifier = Modifier.semantics { contentDescription = moveUpDesc },
+                        ) { Text("↑") }
+                        TextButton(
+                            onClick = {
+                                if (idx < list.lastIndex) {
+                                    val m = list.toMutableList()
+                                    m[idx] = m[idx + 1].also { m[idx + 1] = m[idx] }
+                                    list = m; onSave(list)
+                                }
+                            },
+                            enabled = idx < list.lastIndex,
+                            modifier = Modifier.semantics { contentDescription = moveDownDesc },
+                        ) { Text("↓") }
+                        TextButton(
+                            onClick = {
+                                if (list.size > 1) {
+                                    list = list.filterIndexed { i, _ -> i != idx }.toMutableList()
+                                    onSave(list)
+                                }
+                            },
+                            enabled = list.size > 1,
+                            modifier = Modifier.semantics { contentDescription = deleteDesc },
+                        ) { Text("✕") }
                     }
                 }
             }

@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -18,7 +19,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -30,6 +34,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -44,8 +50,14 @@ import com.umedjon.dictationtj.MainActivity
 import com.umedjon.dictationtj.NotificationChannels
 import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.data.Defaults
+import com.umedjon.dictationtj.data.EngineKind
 import com.umedjon.dictationtj.data.HistoryItem
 import com.umedjon.dictationtj.data.LiveLangMode
+import com.umedjon.dictationtj.data.LiveThinkingLevel
+import com.umedjon.dictationtj.data.MicGainMode
+import com.umedjon.dictationtj.data.OverlayMode
+import com.umedjon.dictationtj.data.OverlayPosition
+import com.umedjon.dictationtj.data.PostDictationFocus
 import com.umedjon.dictationtj.data.PrefsStore
 import com.umedjon.dictationtj.util.AudioUtils
 import com.umedjon.dictationtj.util.TtsHelper
@@ -63,6 +75,7 @@ import kotlin.math.abs
 
 class DictationAccessibilityService : AccessibilityService() {
     private var draftActive = false
+    private var draftWritten = false
     private var draftBaseText = ""
     private var lastDraftNode: AccessibilityNodeInfo? = null
 
@@ -500,8 +513,9 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private fun focusInputNodeNow() {
         val node = findEditableNode() ?: return
+        val imeOpen = findKeyboardBounds() != null
         runCatching {
-            if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (imeOpen && !node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             if (!node.isAccessibilityFocused) {
                 node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
             }
@@ -646,6 +660,7 @@ class DictationAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             dimAmount = 0.45f
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
         runCatching {
             wm.addView(root, wmLp)
@@ -663,6 +678,98 @@ class DictationAccessibilityService : AccessibilityService() {
     }
 
     fun showQuickSettingsOverlay() {
+        showFullSettingsOverlay()
+    }
+
+    private fun makeSectionHeader(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor("#90CAF9"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, dp(10), 0, dp(4))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    private fun makeSettingLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor("#CCCCCC"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setPadding(0, dp(6), 0, dp(2))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun makeSettingCheckBox(
+        label: String,
+        checked: Boolean,
+        onToggle: (Boolean) -> Unit,
+    ): CheckBox = CheckBox(this).apply {
+        val onLabel = getString(R.string.overlay_toggle_on)
+        val offLabel = getString(R.string.overlay_toggle_off)
+        text = label
+        isChecked = checked
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        buttonTintList = ColorStateList.valueOf(Color.parseColor("#64B5F6"))
+        minimumHeight = dp(48)
+        minHeight = dp(48)
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = "$label: ${if (checked) onLabel else offLabel}"
+        setOnCheckedChangeListener { _, isCheckedNow ->
+            contentDescription = "$label: ${if (isCheckedNow) onLabel else offLabel}"
+            onToggle(isCheckedNow)
+            TtsHelper.speak("$label: ${if (isCheckedNow) onLabel else offLabel}")
+        }
+    }
+
+    private fun makeSettingEditText(
+        label: String,
+        initial: String,
+        onSave: (String) -> Unit,
+        savers: MutableList<() -> Unit>,
+    ): EditText = EditText(this).apply {
+        setText(initial)
+        hint = label
+        setHintTextColor(Color.parseColor("#9E9E9E"))
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        isSingleLine = true
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        background = makeRoundedBg("#2A2A2A", radiusDp = 10, strokeHex = "#55FFFFFF")
+        minimumHeight = dp(48)
+        minHeight = dp(48)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        contentDescription = label
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        var lastSaved = initial
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val cur = s?.toString().orEmpty()
+                if (cur != lastSaved) {
+                    lastSaved = cur
+                    onSave(cur)
+                }
+            }
+        }
+        addTextChangedListener(watcher)
+        savers.add {
+            val cur = text?.toString().orEmpty()
+            if (cur != lastSaved) {
+                lastSaved = cur
+                onSave(cur)
+            }
+        }
+    }
+
+    private fun <T> showChoiceOverlay(
+        title: String,
+        options: List<Pair<String, T>>,
+        selectedValue: T,
+        onPick: (T) -> Unit,
+        onBack: () -> Unit,
+    ) {
         mainHandler.post {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -670,7 +777,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 setPadding(dp(16), dp(16), dp(16), dp(16))
             }
             val titleView = TextView(this).apply {
-                text = getString(R.string.overlay_quick_settings_title)
+                text = title
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 setPadding(0, 0, 0, dp(10))
@@ -678,79 +785,427 @@ class DictationAccessibilityService : AccessibilityService() {
             }
             card.addView(titleView)
 
-            val onLabel = getString(R.string.overlay_toggle_on)
-            val offLabel = getString(R.string.overlay_toggle_off)
+            val listContainer = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val gap = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6) }
 
-            val modelBtn = makeModalButton("", "#263238")
-            val langBtn = makeModalButton("", "#263238")
-            val smartBtn = makeModalButton("", "#263238")
-            val autoSendBtn = makeModalButton("", "#263238")
-
-            fun refreshButtons() {
-                val cur = PrefsStore.settings.value
-                val langEnum = LiveLangMode.entries.find { it.value == cur.liveLangMode } ?: LiveLangMode.TG_RU
-                val isEleven = Defaults.isElevenLabs(cur.transcribeModel)
-                modelBtn.text = getString(R.string.overlay_qs_model, cur.transcribeModel)
-                modelBtn.contentDescription = modelBtn.text
-                langBtn.text = getString(R.string.overlay_qs_lang, langEnum.label)
-                langBtn.contentDescription = langBtn.text
-                if (isEleven) {
-                    val stateTxt = if (cur.elevenSmartEdit) onLabel else offLabel
-                    smartBtn.text = getString(R.string.overlay_qs_transcript_edit, stateTxt)
-                } else {
-                    val stateTxt = if (cur.transcribeSmartMode) onLabel else offLabel
-                    smartBtn.text = getString(R.string.overlay_qs_smart, stateTxt)
+            var selectedBtn: View? = null
+            for ((label, value) in options) {
+                val isSelected = value == selectedValue
+                val btnText = if (isSelected) "$label (${getString(R.string.overlay_toggle_on)})" else label
+                val btn = makeModalButton(
+                    text = btnText,
+                    bgColorHex = if (isSelected) "#1B6EF3" else "#2A3238",
+                    desc = btnText,
+                )
+                btn.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                btn.setPadding(dp(14), dp(8), dp(14), dp(8))
+                btn.setOnClickListener {
+                    onPick(value)
+                    TtsHelper.speak(label)
+                    onBack()
                 }
-                smartBtn.contentDescription = smartBtn.text
-                val sendTxt = if (cur.autoSend) onLabel else offLabel
-                autoSendBtn.text = getString(R.string.overlay_qs_auto_send, sendTxt)
-                autoSendBtn.contentDescription = autoSendBtn.text
+                listContainer.addView(btn, LinearLayout.LayoutParams(gap))
+                if (isSelected) selectedBtn = btn
             }
 
-            modelBtn.setOnClickListener {
-                val cur = PrefsStore.settings.value
-                val list = cur.transcribeModels.ifEmpty { Defaults.TRANSCRIBE_MODELS }
-                val idx = list.indexOf(cur.transcribeModel)
-                val next = list[(idx + 1) % list.size]
-                PrefsStore.update { it.copy(transcribeModel = next) }
-                refreshButtons()
-                TtsHelper.speak(next)
+            val maxScrollH = (resources.displayMetrics.heightPixels * 0.58f).toInt().coerceAtLeast(dp(180))
+            val scroll = ScrollView(this).apply {
+                addView(listContainer)
             }
-            langBtn.setOnClickListener {
-                val cur = PrefsStore.settings.value
-                val entries = LiveLangMode.entries
-                val idx = entries.indexOfFirst { it.value == cur.liveLangMode }.coerceAtLeast(0)
-                val next = entries[(idx + 1) % entries.size]
-                PrefsStore.update { it.copy(liveLangMode = next.value) }
-                refreshButtons()
-                TtsHelper.speak(next.label)
-            }
-            smartBtn.setOnClickListener {
-                val cur = PrefsStore.settings.value
-                if (Defaults.isElevenLabs(cur.transcribeModel)) {
-                    val nv = !cur.elevenSmartEdit
-                    PrefsStore.update { it.copy(elevenSmartEdit = nv) }
-                    refreshButtons()
-                    TtsHelper.speak(smartBtn.text.toString())
-                } else {
-                    val nv = !cur.transcribeSmartMode
-                    PrefsStore.update { it.copy(transcribeSmartMode = nv) }
-                    refreshButtons()
-                    TtsHelper.speak(smartBtn.text.toString())
+            card.addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    if (options.size > 7) maxScrollH else ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(10) },
+            )
+
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener { onBack() }
+            card.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)),
+            )
+
+            showModalOverlayCard(card, selectedBtn ?: titleView)
+            selectedBtn?.let { target ->
+                scroll.post {
+                    runCatching { scroll.smoothScrollTo(0, (target.top - dp(48)).coerceAtLeast(0)) }
                 }
             }
-            autoSendBtn.setOnClickListener {
-                val nv = !PrefsStore.settings.value.autoSend
-                PrefsStore.update { it.copy(autoSend = nv) }
-                refreshButtons()
-                TtsHelper.speak(autoSendBtn.text.toString())
-            }
+        }
+    }
 
-            val fullSettingsBtn = makeModalButton(
-                text = getString(R.string.overlay_full_settings),
+    fun showDiagnosticsOverlay(report: String, returnToSettings: Boolean = false) {
+        mainHandler.post {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            val titleView = TextView(this).apply {
+                text = getString(R.string.overlay_live_diagnostics)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(10))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val effectiveReport = report.ifBlank {
+                "Данных диагностики пока нет. Сделайте хотя бы одну диктовку."
+            }
+            val bodyView = TextView(this).apply {
+                text = effectiveReport
+                setTextColor(Color.parseColor("#E0E0E0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setLineSpacing(0f, 1.15f)
+                setTextIsSelectable(true)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            val maxScrollH = (resources.displayMetrics.heightPixels * 0.55f).toInt().coerceAtLeast(dp(160))
+            val scroll = ScrollView(this).apply { addView(bodyView) }
+            card.addView(
+                scroll,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxScrollH).apply {
+                    bottomMargin = dp(12)
+                },
+            )
+
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val copyBtn = makeModalButton(
+                text = getString(R.string.overlay_copy),
                 bgColorHex = "#1B6EF3",
             )
-            fullSettingsBtn.setOnClickListener {
+            copyBtn.setOnClickListener {
+                DictationController.copyToClipboard(this@DictationAccessibilityService, effectiveReport)
+                TtsHelper.speak(getString(R.string.overlay_copied))
+            }
+            btnRow.addView(
+                copyBtn,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) },
+            )
+            val closeBtn = makeModalButton(
+                text = getString(R.string.overlay_close),
+                bgColorHex = "#424242",
+            )
+            closeBtn.setOnClickListener {
+                if (returnToSettings) showFullSettingsOverlay()
+                else dismissModalOverlay(restoreInputFocus = true)
+            }
+            btnRow.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) },
+            )
+            card.addView(
+                btnRow,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+
+            showModalOverlayCard(card, titleView)
+        }
+    }
+
+    fun showFullSettingsOverlay(initialScrollY: Int = 0) {
+        mainHandler.post {
+            val textSavers = mutableListOf<() -> Unit>()
+            fun flushTextInputs() {
+                for (save in textSavers) save()
+            }
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E1E1E", radiusDp = 18, strokeHex = "#66FFFFFF")
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }
+
+            val titleView = TextView(this).apply {
+                text = getString(R.string.overlay_settings_title)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, dp(8))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            card.addView(titleView)
+
+            val scroll = ScrollView(this)
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, 0, 0, dp(8))
+            }
+            scroll.addView(content)
+
+            val maxScrollH = (resources.displayMetrics.heightPixels * 0.65f).toInt().coerceAtLeast(dp(220))
+            card.addView(
+                scroll,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxScrollH).apply {
+                    bottomMargin = dp(10)
+                },
+            )
+
+            val gap = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6) }
+
+            fun addRow(view: View) {
+                content.addView(view, LinearLayout.LayoutParams(gap))
+            }
+
+            fun <T> addChoice(
+                label: String,
+                currentLabel: String,
+                options: List<Pair<String, T>>,
+                selectedValue: T,
+                onPick: (T) -> Unit,
+            ) {
+                addRow(makeSettingLabel(label))
+                val btnText = "$label: $currentLabel"
+                val btn = makeModalButton(
+                    text = currentLabel,
+                    bgColorHex = "#263238",
+                    desc = btnText,
+                )
+                btn.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                btn.setPadding(dp(12), dp(8), dp(12), dp(8))
+                btn.setOnClickListener {
+                    flushTextInputs()
+                    val curY = scroll.scrollY
+                    showChoiceOverlay(
+                        title = label,
+                        options = options,
+                        selectedValue = selectedValue,
+                        onPick = onPick,
+                        onBack = { showFullSettingsOverlay(initialScrollY = curY) },
+                    )
+                }
+                addRow(btn)
+            }
+
+            fun addEdit(label: String, value: String, onSave: (String) -> Unit) {
+                addRow(makeSettingLabel(label))
+                addRow(makeSettingEditText(label, value, onSave, textSavers))
+            }
+
+            fun addCheck(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+                addRow(makeSettingCheckBox(label, checked, onToggle))
+            }
+
+            val s = PrefsStore.settings.value
+            val engine = Defaults.engineOf(s.transcribeModel)
+            val isEleven = engine == EngineKind.ELEVENLABS_LIVE || engine == EngineKind.ELEVENLABS_BATCH
+            val isLive = Defaults.isStreaming(s.transcribeModel)
+            val isTranscribeLive = engine == EngineKind.GEMINI_LIVE && s.transcribeModel.lowercase().contains("transcribe")
+            val supportsThinking = engine == EngineKind.GEMINI_LIVE && !isTranscribeLive && s.transcribeModel.lowercase() != "gemini-3.8-live"
+
+            // --- Gemini API key & core toggles ---
+            addEdit("API-ключ Gemini", s.apiKey) { v -> PrefsStore.update { it.copy(apiKey = v.trim()) } }
+            val rotateBtn = makeModalButton(
+                text = "Сменить ключ Gemini (${s.apiKeysList.size})",
+                bgColorHex = "#37474F",
+            )
+            rotateBtn.setOnClickListener {
+                flushTextInputs()
+                val r = PrefsStore.rotateGeminiKey()
+                val msg = if (r == null) "Список ключей пуст" else "Применён ключ ${r.first}"
+                TtsHelper.speak(msg)
+                showFullSettingsOverlay(initialScrollY = scroll.scrollY)
+            }
+            addRow(rotateBtn)
+
+            addCheck("Использовать обработку ИИ", s.useAi) { v -> PrefsStore.update { it.copy(useAi = v) } }
+            addCheck("Режим транскрипции (запись голоса)", s.recordTranscribe) { v -> PrefsStore.update { it.copy(recordTranscribe = v) } }
+            addCheck("Дополнительная обработка после транскрипции", s.dopApi) { v -> PrefsStore.update { it.copy(dopApi = v) } }
+            addCheck("Автоостановка при тишине", s.autoStopOnSilence) { v -> PrefsStore.update { it.copy(autoStopOnSilence = v) } }
+            addCheck("Автовыбор текстовой модели при ошибке", s.autoModelSwitch) { v -> PrefsStore.update { it.copy(autoModelSwitch = v) } }
+
+            addChoice(
+                label = "Период тишины",
+                currentLabel = "${s.silenceMs / 1000.0} сек",
+                options = Defaults.SILENCE_MS_OPTIONS.map { "${it / 1000.0} сек" to it },
+                selectedValue = s.silenceMs,
+            ) { v -> PrefsStore.update { it.copy(silenceMs = v) } }
+
+            addChoice(
+                label = "Порог уровня шума",
+                currentLabel = "${s.silenceThreshold}",
+                options = Defaults.NOISE_THRESHOLD_OPTIONS.map { "$it" to it },
+                selectedValue = s.silenceThreshold,
+            ) { v -> PrefsStore.update { it.copy(silenceThreshold = v) } }
+
+            addChoice(
+                label = "Модель для обработки текста",
+                currentLabel = s.geminiModel,
+                options = s.textModels.ifEmpty { Defaults.TEXT_MODELS }.map { it to it },
+                selectedValue = s.geminiModel,
+            ) { v -> PrefsStore.update { it.copy(geminiModel = v) } }
+
+            addChoice(
+                label = "Модель для транскрипции",
+                currentLabel = s.transcribeModel,
+                options = s.transcribeModels.ifEmpty { Defaults.TRANSCRIBE_MODELS }.map { it to it },
+                selectedValue = s.transcribeModel,
+            ) { v -> PrefsStore.update { it.copy(transcribeModel = v) } }
+
+            // --- Contextual model blocks ---
+            if (supportsThinking) {
+                addRow(makeSectionHeader("Мышление Live"))
+                val curLvl = LiveThinkingLevel.entries.find { it.value == s.liveThinkingLevel }?.label ?: s.liveThinkingLevel
+                addChoice(
+                    label = "Уровень мышления Live",
+                    currentLabel = curLvl,
+                    options = LiveThinkingLevel.entries.map { it.label to it.value },
+                    selectedValue = s.liveThinkingLevel,
+                ) { v -> PrefsStore.update { it.copy(liveThinkingLevel = v) } }
+            }
+
+            if (isTranscribeLive) {
+                addRow(makeSectionHeader("Gemini Transcribe Live"))
+                addCheck("Умная транскрипция SMART", s.transcribeSmartMode) { v -> PrefsStore.update { it.copy(transcribeSmartMode = v) } }
+                addEdit("Словарь терминов (через запятую)", s.transcribeCustomVocab) { v ->
+                    PrefsStore.update { it.copy(transcribeCustomVocab = v) }
+                }
+            }
+
+            if (isEleven) {
+                addRow(makeSectionHeader("ElevenLabs"))
+                addEdit("API-ключ ElevenLabs", s.elevenLabsKey) { v -> PrefsStore.update { it.copy(elevenLabsKey = v.trim()) } }
+                addCheck("Умная чистка transcript_edit", s.elevenSmartEdit) { v -> PrefsStore.update { it.copy(elevenSmartEdit = v) } }
+                val balBtn = makeModalButton(
+                    text = "Проверить баланс ElevenLabs",
+                    bgColorHex = "#37474F",
+                )
+                balBtn.setOnClickListener {
+                    flushTextInputs()
+                    DictationController.checkElevenLabsBalance()
+                }
+                addRow(balBtn)
+            }
+
+            if (isLive) {
+                addRow(makeSectionHeader("Стриминг Live"))
+                val curLang = LiveLangMode.entries.find { it.value == s.liveLangMode }?.label ?: s.liveLangMode
+                addChoice(
+                    label = "Язык распознавания Live",
+                    currentLabel = curLang,
+                    options = LiveLangMode.entries.map { it.label to it.value },
+                    selectedValue = s.liveLangMode,
+                ) { v -> PrefsStore.update { it.copy(liveLangMode = v) } }
+                addCheck("Микрофон VOICE_RECOGNITION", s.voiceRecSource) { v -> PrefsStore.update { it.copy(voiceRecSource = v) } }
+                addCheck("Эхоподавление (AcousticEchoCanceler)", s.liveAecEnabled) { v -> PrefsStore.update { it.copy(liveAecEnabled = v) } }
+                addCheck("Потоковый черновик в редакторе", s.liveRealtimeInsert) { v -> PrefsStore.update { it.copy(liveRealtimeInsert = v) } }
+                val curGain = MicGainMode.entries.find { it.value == s.liveMicGainMode }?.label ?: s.liveMicGainMode
+                addChoice(
+                    label = "Усиление микрофона",
+                    currentLabel = curGain,
+                    options = MicGainMode.entries.map { it.label to it.value },
+                    selectedValue = s.liveMicGainMode,
+                ) { v -> PrefsStore.update { it.copy(liveMicGainMode = v) } }
+                val diagBtn = makeModalButton(
+                    text = getString(R.string.overlay_live_diagnostics),
+                    bgColorHex = "#00695C",
+                )
+                diagBtn.setOnClickListener {
+                    flushTextInputs()
+                    showDiagnosticsOverlay(PrefsStore.diagReport.value, returnToSettings = true)
+                }
+                addRow(diagBtn)
+            }
+
+            // --- Translation & emojis ---
+            addRow(makeSectionHeader("Перевод и смайлики"))
+            addChoice(
+                label = "Язык перевода",
+                currentLabel = s.selectedLanguage,
+                options = s.languagesOrder.ifEmpty { Defaults.LANGUAGES }.map { it to it },
+                selectedValue = s.selectedLanguage,
+            ) { v -> PrefsStore.promoteLanguage(v) }
+            addCheck("Включить перевод", s.enableTranslation) { v -> PrefsStore.update { it.copy(enableTranslation = v) } }
+            addCheck(getString(R.string.pref_live_fast_translate), s.liveFastTranslate) { v ->
+                PrefsStore.update { it.copy(liveFastTranslate = v) }
+            }
+            addCheck("Добавлять смайлики", s.addEmojis) { v -> PrefsStore.update { it.copy(addEmojis = v) } }
+            addChoice(
+                label = "Тип смайликов",
+                currentLabel = s.emojiMode,
+                options = Defaults.EMOJI_MODES.map { it to it },
+                selectedValue = s.emojiMode,
+            ) { v -> PrefsStore.update { it.copy(emojiMode = v) } }
+
+            // --- Field & behavior ---
+            addRow(makeSectionHeader("Текстовое поле и поведение"))
+            addCheck("Определять подсказку в поле", s.detectHints) { v -> PrefsStore.update { it.copy(detectHints = v) } }
+            addCheck("Перемещать курсор в конец", s.forceCursorEnd) { v -> PrefsStore.update { it.copy(forceCursorEnd = v) } }
+            addEdit("Символы в конце (без ИИ)", s.endSymbols) { v -> PrefsStore.update { it.copy(endSymbols = v) } }
+            addEdit("Символы в конце (с ИИ)", s.aiEndSymbols) { v -> PrefsStore.update { it.copy(aiEndSymbols = v) } }
+            addCheck("Режим чата (ответ от нейросети)", s.chatMode) { v -> PrefsStore.update { it.copy(chatMode = v) } }
+            addCheck("Подробные ответы от нейросети", s.detailedAnswers) { v -> PrefsStore.update { it.copy(detailedAnswers = v) } }
+            addCheck("Только строчные буквы (без ИИ)", s.lowerCaseSend) { v -> PrefsStore.update { it.copy(lowerCaseSend = v) } }
+            addCheck("Режим фокуса", s.focusMode) { v -> PrefsStore.update { it.copy(focusMode = v) } }
+            addCheck("Звуковые щелчки", s.soundEnabled) { v -> PrefsStore.update { it.copy(soundEnabled = v) } }
+            addCheck("Вибрация", s.vibrationEnabled) { v -> PrefsStore.update { it.copy(vibrationEnabled = v) } }
+            addChoice(
+                label = "Громкость щелчков",
+                currentLabel = if (s.soundVolume == 0) "без звука" else "${s.soundVolume}%",
+                options = Defaults.VOLUME_OPTIONS.map { (if (it == 0) "без звука" else "$it%") to it },
+                selectedValue = s.soundVolume,
+            ) { v -> PrefsStore.update { it.copy(soundVolume = v) } }
+            addCheck("Автоматическая отправка сообщений", s.autoSend) { v -> PrefsStore.update { it.copy(autoSend = v) } }
+            addCheck("Показывать ошибки сервера", s.showServerErrors) { v -> PrefsStore.update { it.copy(showServerErrors = v) } }
+            addChoice(
+                label = "Таймаут запроса",
+                currentLabel = "${s.timeoutMs / 1000} с",
+                options = Defaults.TIMEOUT_OPTIONS.map { "${it / 1000} с" to it },
+                selectedValue = s.timeoutMs,
+            ) { v -> PrefsStore.update { it.copy(timeoutMs = v) } }
+
+            // --- Accessibility UI ---
+            addRow(makeSectionHeader("Интерфейс доступности"))
+            addChoice(
+                label = "Плавающая кнопка «Диктовка»",
+                currentLabel = OverlayMode.entries.find { it.value == s.overlayMode }?.label ?: s.overlayMode,
+                options = OverlayMode.entries.map { it.label to it.value },
+                selectedValue = s.overlayMode,
+            ) { v -> PrefsStore.update { it.copy(overlayMode = v) } }
+            addChoice(
+                label = "Место кнопки над клавиатурой",
+                currentLabel = OverlayPosition.entries.find { it.value == s.overlayPosition }?.label ?: s.overlayPosition,
+                options = OverlayPosition.entries.map { it.label to it.value },
+                selectedValue = s.overlayPosition,
+            ) { v -> PrefsStore.update { it.copy(overlayPosition = v, overlayCustomPos = false) } }
+            addCheck(getString(R.string.pref_overlay_auto_focus), s.overlayAutoFocusOnKeyboard) { v ->
+                PrefsStore.update { it.copy(overlayAutoFocusOnKeyboard = v) }
+            }
+            val postFocusOptions = listOf(
+                getString(R.string.pref_post_focus_input) to PostDictationFocus.INPUT.value,
+                getString(R.string.pref_post_focus_button) to PostDictationFocus.BUTTON.value,
+            )
+            addChoice(
+                label = getString(R.string.pref_post_dictation_focus),
+                currentLabel = postFocusOptions.find { it.second == s.postDictationFocus }?.first ?: postFocusOptions.first().first,
+                options = postFocusOptions,
+                selectedValue = s.postDictationFocus,
+            ) { v -> PrefsStore.update { it.copy(postDictationFocus = v) } }
+            addCheck("Запуск диктовки кнопкой «Громкость−»", s.volumeKeyShortcut) { v ->
+                PrefsStore.update { it.copy(volumeKeyShortcut = v) }
+            }
+
+            // --- Bottom action buttons ---
+            val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val openAppBtn = makeModalButton(
+                text = getString(R.string.overlay_open_app),
+                bgColorHex = "#1B6EF3",
+            )
+            openAppBtn.setOnClickListener {
+                flushTextInputs()
                 dismissModalOverlay(restoreInputFocus = false)
                 runCatching {
                     startActivity(Intent(this@DictationAccessibilityService, MainActivity::class.java).apply {
@@ -760,29 +1215,31 @@ class DictationAccessibilityService : AccessibilityService() {
                     })
                 }
             }
-
+            bottomRow.addView(
+                openAppBtn,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) },
+            )
             val closeBtn = makeModalButton(
                 text = getString(R.string.overlay_close),
                 bgColorHex = "#424242",
             )
-            closeBtn.setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
-
-            refreshButtons()
-            val gap = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
-            card.addView(modelBtn, gap)
-            card.addView(langBtn, LinearLayout.LayoutParams(gap))
-            card.addView(smartBtn, LinearLayout.LayoutParams(gap))
-            card.addView(autoSendBtn, LinearLayout.LayoutParams(gap))
-            card.addView(fullSettingsBtn, LinearLayout.LayoutParams(gap))
-            card.addView(
+            closeBtn.setOnClickListener {
+                flushTextInputs()
+                dismissModalOverlay(restoreInputFocus = true)
+            }
+            bottomRow.addView(
                 closeBtn,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)),
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) },
+            )
+            card.addView(
+                bottomRow,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
 
             showModalOverlayCard(card, titleView)
+            if (initialScrollY > 0) {
+                scroll.post { scroll.scrollTo(0, initialScrollY) }
+            }
         }
     }
 
@@ -1256,13 +1713,27 @@ class DictationAccessibilityService : AccessibilityService() {
         lastDraftNode = node
         draftBaseText = if (node == null || isShowingHint(node)) "" else node.text?.toString().orEmpty()
         draftActive = node != null
+        draftWritten = false
     }
 
     fun updateDraft(preview: String): Boolean {
+        if (!draftActive) return false
         val node = lastDraftNode?.takeIf { runCatching { it.refresh() }.getOrDefault(false) } ?: findEditableNode() ?: return false
         lastDraftNode = node
         val full = compose(draftBaseText, preview)
-        return setNodeText(node, full, keepFocus = false, allowFallback = false)
+        val ok = setNodeText(node, full, keepFocus = false, allowFallback = false)
+        if (ok) draftWritten = true
+        return ok
+    }
+
+    fun revertDraft() {
+        if (draftActive && draftWritten) {
+            val node = lastDraftNode?.takeIf { runCatching { it.refresh() }.getOrDefault(false) } ?: findEditableNode()
+            if (node != null) {
+                setNodeText(node, draftBaseText, keepFocus = false, allowFallback = false)
+            }
+        }
+        resetDraft()
     }
 
     private fun tryCommitViaInputConnection(node: AccessibilityNodeInfo, finalText: String): Boolean {
@@ -1306,7 +1777,9 @@ class DictationAccessibilityService : AccessibilityService() {
             else -> compose(node.text?.toString().orEmpty(), finalText)
         }
         resetDraft()
-        val ok = setNodeText(node, targetText, keepFocus = true)
+        val imeOpen = findKeyboardBounds() != null
+        val hadInputFocus = node.isFocused
+        val ok = setNodeText(node, targetText, keepFocus = (imeOpen || hadInputFocus))
         if (ok && PrefsStore.settings.value.forceCursorEnd) {
             moveCursorToEnd(node, targetText.length)
         }
@@ -1315,6 +1788,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     fun resetDraft() {
         draftActive = false
+        draftWritten = false
         draftBaseText = ""
         lastDraftNode = null
     }

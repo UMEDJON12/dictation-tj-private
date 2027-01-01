@@ -8,9 +8,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.webkit.MimeTypeMap
+import org.json.JSONObject
 import com.umedjon.dictationtj.MainActivity
 import com.umedjon.dictationtj.R
 import com.umedjon.dictationtj.audio.MicStats
@@ -92,6 +95,46 @@ object DictationController {
         else -> null
     }
 
+    fun formatLiveError(err: String): String {
+        val raw = err.trim()
+        if (raw.isEmpty()) return "неизвестная ошибка"
+        return when {
+            raw.startsWith("server:") -> {
+                val tail = raw.removePrefix("server:").trim()
+                if (tail.startsWith("{")) {
+                    val parsed = runCatching {
+                        val root = JSONObject(tail)
+                        val obj = root.optJSONObject("error") ?: root
+                        val parts = mutableListOf<String>()
+                        if (obj.has("code") && !obj.isNull("code")) {
+                            val codeVal = obj.opt("code")?.toString().orEmpty().trim()
+                            if (codeVal.isNotEmpty()) parts.add("код $codeVal")
+                        }
+                        val status = obj.optString("status").trim()
+                        if (status.isNotEmpty()) parts.add(status)
+                        val message = obj.optString("message").trim()
+                        if (message.isNotEmpty()) parts.add(message)
+                        parts.joinToString(", ")
+                    }.getOrNull()
+                    if (!parsed.isNullOrBlank()) parsed else tail
+                } else {
+                    val colon = tail.indexOf(':')
+                    if (colon > 0) {
+                        val type = tail.substring(0, colon).trim()
+                        val msg = tail.substring(colon + 1).trim()
+                        if (msg.isNotEmpty()) "$type: $msg" else type
+                    } else {
+                        tail
+                    }
+                }
+            }
+            raw.startsWith("closed:") -> "соединение закрыто сервером: ${raw.removePrefix("closed:").trim()}"
+            raw.startsWith("wserror:") -> raw.removePrefix("wserror:").trim()
+            raw.startsWith("token:") -> raw.removePrefix("token:").trim()
+            else -> raw
+        }
+    }
+
     private fun wavDurationMs(file: File): Long =
         ((file.length() - 44L).coerceAtLeast(0L) * 1000L) / (AudioUtils.SAMPLE_RATE * 2)
 
@@ -120,6 +163,11 @@ object DictationController {
     fun launchPreflightError(): Pair<String, Int>? {
         val s = PrefsStore.settings.value
         if (!s.useAi || !s.recordTranscribe) return null
+        if (s.enableTranslation && s.liveFastTranslate && s.apiKey.isNotBlank() &&
+            GeminiClient.liveTranslateLangCode(s.selectedLanguage) != null
+        ) {
+            return null
+        }
         return when (Defaults.engineOf(s.transcribeModel)) {
             EngineKind.TINYASR -> {
                 val missing = TinyAsrModels.missingForModel(s.transcribeModel)
@@ -179,7 +227,14 @@ object DictationController {
 
     private fun startRecording(context: Context) {
         val s = PrefsStore.settings.value
-        val engine = Defaults.engineOf(s.transcribeModel)
+        val translateTarget = if (s.enableTranslation && s.liveFastTranslate && s.apiKey.isNotBlank()) {
+            GeminiClient.liveTranslateLangCode(s.selectedLanguage)
+        } else {
+            null
+        }
+        val fastTranslate = translateTarget != null
+        val engine = if (fastTranslate) EngineKind.GEMINI_LIVE else Defaults.engineOf(s.transcribeModel)
+        val activeModelLabel = if (fastTranslate) GeminiClient.LIVE_TRANSLATE_MODEL else s.transcribeModel
 
         // Pre-flight checks
         val preflight = launchPreflightError()
@@ -194,12 +249,12 @@ object DictationController {
         }
 
         _state.value = DictationUiState.RECORDING
-        _statusMessage.value = "Запись (${s.transcribeModel})..."
+        _statusMessage.value = "Запись ($activeModelLabel)..."
         lastDraftWritten = ""
         lastDurationMs = 0L
         tinyStartFailed = false
         liveAutoRetryCount = 0
-        startMicForeground(context, "Запись речи (${s.transcribeModel})")
+        startMicForeground(context, "Запись речи ($activeModelLabel)")
         if (s.liveRealtimeInsert || engine == EngineKind.TINYASR) {
             if (DictationImeService.instance?.hasActiveInput() != true) {
                 DictationAccessibilityService.instance?.beginDraft()
@@ -262,16 +317,27 @@ object DictationController {
             EngineKind.GEMINI_LIVE -> {
                 activeGeminiLive = GeminiLiveClient(
                     settings = s,
-                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
-                    onDone = { text, diag, err ->
-                        TtsHelper.postMain { finishCloudResult(context, text, diag, err) }
-                    }
+                    onInterim = { fin, inter -> if (s.liveRealtimeInsert) handleLiveDraft(fin, inter, true) },
+                    onDone = { text, diag, err, sourceText ->
+                        TtsHelper.postMain {
+                            finishCloudResult(
+                                context = context,
+                                text = text,
+                                diag = diag,
+                                err = err,
+                                modelOverride = if (fastTranslate) GeminiClient.LIVE_TRANSLATE_MODEL else null,
+                                sourceText = sourceText,
+                                isFastTranslate = fastTranslate,
+                            )
+                        }
+                    },
+                    translateTargetCode = translateTarget,
                 ).also { it.start() }
             }
             EngineKind.ELEVENLABS_LIVE -> {
                 activeElevenLive = ElevenLabsLiveClient(
                     settings = s,
-                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
+                    onInterim = { fin, inter -> if (s.liveRealtimeInsert) handleLiveDraft(fin, inter, true) },
                     onDone = { text, diag, err ->
                         TtsHelper.postMain { finishCloudResult(context, text, diag, err) }
                     }
@@ -502,13 +568,19 @@ object DictationController {
         diagSuffix: String = "",
         wavFile: File? = lastWavFile,
         isHistoryReplay: Boolean = false,
+        sourceText: String = "",
+        isFastTranslate: Boolean = false,
     ) {
         activeGeminiLive = null
         activeElevenLive = null
         val s = PrefsStore.settings.value
         val modelUsed = modelOverride?.takeIf { it.isNotBlank() } ?: s.transcribeModel
+        val prettyErr = if (err.isNotEmpty()) formatLiveError(err) else ""
         val fullDiag = (if (diagSuffix.isNotEmpty()) "Попытка:$diagSuffix\n" else "") + diag + "\n" + formatMicDiag(recorder.stats)
-        PrefsStore.saveDiagnostics(fullDiag, if (err.isEmpty()) "Готово (${text.length} симв.)$diagSuffix" else "Ошибка$diagSuffix: $err")
+        PrefsStore.saveDiagnostics(
+            fullDiag,
+            if (err.isEmpty()) "Готово (${text.length} симв.)$diagSuffix" else "Ошибка$diagSuffix: $prettyErr",
+        )
 
         if (err.isNotEmpty() && text.isEmpty()) {
             val validWav = wavFile?.takeIf { it.exists() && it.length() > 44L }
@@ -534,7 +606,7 @@ object DictationController {
                 val dur = if (lastDurationMs > 0L) lastDurationMs else wavDurationMs(validWav)
                 PrefsStore.addHistory(validWav, dur, "[ошибка сервера]", modelUsed)
             }
-            val msg = "Ошибка: $err"
+            val msg = "Ошибка: $prettyErr"
             _state.value = DictationUiState.IDLE
             _statusMessage.value = msg
             TtsHelper.speak(msg)
@@ -560,6 +632,8 @@ object DictationController {
             durationMs = lastDurationMs,
             modelUsed = modelUsed,
             isHistoryReplay = isHistoryReplay,
+            commandCheckText = if (isFastTranslate) sourceText else null,
+            skipDopApi = isFastTranslate,
         )
     }
 
@@ -571,12 +645,32 @@ object DictationController {
         durationMs: Long = lastDurationMs,
         modelUsed: String = PrefsStore.settings.value.transcribeModel,
         isHistoryReplay: Boolean = false,
+        commandCheckText: String? = null,
+        skipDopApi: Boolean = false,
     ) {
         val text = rawText.trim()
+        val cmdCandidate = commandCheckText?.trim().orEmpty()
         val validWav = wavFile?.takeIf { it.exists() && it.length() > 44L }
+
+        if (!skipCommands && cmdCandidate.isNotEmpty()) {
+            val action = VoiceCommandProcessor.match(cmdCandidate)
+            if (action != null) {
+                DictationImeService.instance?.resetDraft()
+                DictationAccessibilityService.instance?.revertDraft()
+                liveAutoRetryCount = 0
+                if (!isHistoryReplay && wavFile != null) {
+                    runCatching { wavFile.delete() }
+                    if (lastWavFile === wavFile) lastWavFile = null
+                }
+                _state.value = DictationUiState.IDLE
+                executeCommand(context, action)
+                return
+            }
+        }
+
         if (text.isEmpty()) {
             DictationImeService.instance?.resetDraft()
-            DictationAccessibilityService.instance?.resetDraft()
+            DictationAccessibilityService.instance?.revertDraft()
             liveAutoRetryCount = 0
             if (!isHistoryReplay && validWav != null) {
                 val dur = if (durationMs > 0L) durationMs else wavDurationMs(validWav)
@@ -598,11 +692,11 @@ object DictationController {
             return
         }
 
-        if (!skipCommands) {
+        if (!skipCommands && commandCheckText == null) {
             val action = VoiceCommandProcessor.match(text)
             if (action != null) {
                 DictationImeService.instance?.resetDraft()
-                DictationAccessibilityService.instance?.resetDraft()
+                DictationAccessibilityService.instance?.revertDraft()
                 liveAutoRetryCount = 0
                 if (!isHistoryReplay && wavFile != null) {
                     runCatching { wavFile.delete() }
@@ -621,7 +715,7 @@ object DictationController {
         }
 
         val s = PrefsStore.settings.value
-        if (s.dopApi && s.apiKey.isNotBlank()) {
+        if (!skipDopApi && s.dopApi && s.apiKey.isNotBlank()) {
             _statusMessage.value = "Обработка ИИ..."
             scope.launch {
                 val res = GeminiClient.processText(text, "0", s)
@@ -679,7 +773,7 @@ object DictationController {
             VoiceCommandProcessor.Action.OpenSettings -> {
                 val svc = DictationAccessibilityService.instance
                 if (svc != null) {
-                    svc.showQuickSettingsOverlay()
+                    svc.showFullSettingsOverlay()
                 } else {
                     context.startActivity(Intent(context, MainActivity::class.java).apply {
                         putExtra("open_settings", true)
@@ -909,8 +1003,8 @@ object DictationController {
                 }
                 val client = GeminiLiveClient(
                     settings = s,
-                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
-                    onDone = { text, diag, err ->
+                    onInterim = { _, _ -> },
+                    onDone = { text, diag, err, _ ->
                         TtsHelper.postMain {
                             finishCloudResult(
                                 context = context,
@@ -928,7 +1022,7 @@ object DictationController {
                 activeGeminiLive = client
                 client.start()
                 var offset = 0
-                val step = 3200
+                val step = 16384
                 while (offset < pcm.size) {
                     val end = (offset + step).coerceAtMost(pcm.size)
                     client.sendPcm16(pcm.copyOfRange(offset, end))
@@ -948,7 +1042,7 @@ object DictationController {
                 }
                 val client = ElevenLabsLiveClient(
                     settings = s,
-                    onInterim = { fin, inter -> handleLiveDraft(fin, inter, true) },
+                    onInterim = { _, _ -> },
                     onDone = { text, diag, err ->
                         TtsHelper.postMain {
                             finishCloudResult(
@@ -967,7 +1061,7 @@ object DictationController {
                 activeElevenLive = client
                 client.start()
                 var offset = 0
-                val step = 3200
+                val step = 16384
                 while (offset < pcm.size) {
                     val end = (offset + step).coerceAtMost(pcm.size)
                     client.sendPcm16(pcm.copyOfRange(offset, end))
@@ -1101,7 +1195,28 @@ object DictationController {
 
     private fun copyUriToTemp(context: Context, uri: Uri): File {
         val dir = File(context.cacheDir, "audio_pick").apply { mkdirs() }
-        val tmp = File(dir, "pick_${System.currentTimeMillis()}.wav")
+        val knownExts = setOf("wav", "mp3", "m4a", "ogg", "aac", "flac", "webm", "opus")
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase().orEmpty()
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull().orEmpty()
+        val nameExt = displayName.substringAfterLast('.', "").lowercase().takeIf { it in knownExts }
+        val mimeExt = when {
+            mime.contains("wav") -> "wav"
+            mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+            mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+            mime.contains("opus") -> "opus"
+            mime.contains("ogg") -> "ogg"
+            mime.contains("aac") -> "aac"
+            mime.contains("flac") -> "flac"
+            mime.contains("webm") -> "webm"
+            mime.isNotEmpty() -> MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase()?.takeIf { it in knownExts }
+            else -> null
+        }
+        val ext = nameExt ?: mimeExt ?: "ogg"
+        val tmp = File(dir, "pick_${System.currentTimeMillis()}.$ext")
         context.contentResolver.openInputStream(uri)?.use { inp ->
             tmp.outputStream().use { out -> inp.copyTo(out) }
         } ?: error("Не удалось открыть файл")

@@ -82,6 +82,7 @@ data class AppSettings(
     val silenceThreshold: Int = 2500,
     val autoModelSwitch: Boolean = true,
     val enableTranslation: Boolean = false,
+    val liveFastTranslate: Boolean = false,
     val selectedLanguage: String = "русский",
     val languagesOrder: List<String> = Defaults.LANGUAGES,
     val addEmojis: Boolean = false,
@@ -125,14 +126,7 @@ data class AppSettings(
 
 object Defaults {
     val TEXT_MODELS = listOf(
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-3-flash-preview",
-        "gemini-robotics-er-2-preview",
-        "gemini-flash-lite-latest",
-        "gemini-flash-latest",
         "gemini-3.1-flash-lite",
-        "gemini-3.1-flash-lite-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.5-flash",
         "gemini-3.6-flash",
@@ -140,24 +134,21 @@ object Defaults {
     )
 
     val TRANSCRIBE_MODELS = listOf(
+        "gemini-4-live",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.5-transcribe-live",
+        "gemini-3.8-live",
+        "gemini-3.8-live-extended-thinking",
+        "gemini-transcribe-live-1",
+        "scribe_v3_live",
+        "gemini-live-1",
         "tinyasr-auto",
         "tinyasr-tg",
         "tinyasr-ru-en",
-        "gemini-transcribe-live-1",
-        "gemini-transcribe-1",
-        "gemini-live-1",
-        "gemini-4-live",
-        "gemini-3.5-transcribe-live",
-        "gemini-3.5-transcribe",
-        "gemini-3.8-live",
-        "gemini-3.8-live-extended-thinking",
-        "scribe_v3_live",
-        "scribe_v3",
-        "gemini-3.7-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
     )
 
     val HINTS = listOf(

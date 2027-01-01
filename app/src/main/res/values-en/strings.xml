@@ -35,9 +35,9 @@
     <string name="overlay_start_desc">Start Dictation TJ</string>
     <string name="overlay_stop_desc">Stop Dictation TJ, recording</string>
     <string name="overlay_processing_desc">Processing speech Dictation TJ</string>
-    <string name="overlay_btn_idle">● Dictate</string>
-    <string name="overlay_btn_recording">■ Stop</string>
-    <string name="overlay_btn_processing">…</string>
+    <string name="overlay_btn_idle">Dictate</string>
+    <string name="overlay_btn_recording">Stop</string>
+    <string name="overlay_btn_processing">Processing…</string>
     <string name="overlay_state_idle">Ready to record</string>
     <string name="overlay_state_recording">Recording</string>
     <string name="overlay_state_processing">Processing</string>
@@ -76,4 +76,14 @@
     <string name="backup_restored">Settings restored (%1$d)</string>
     <string name="backup_save_error">Failed to save settings: %1$s</string>
     <string name="backup_restore_error">Failed to restore settings: %1$s</string>
+    <string name="pref_live_fast_translate">Fast voice translation (gemini-4-live-translate)</string>
+    <string name="list_move_top_desc">Move to top: %1$s</string>
+    <string name="list_move_up_desc">Move up: %1$s</string>
+    <string name="list_move_down_desc">Move down: %1$s</string>
+    <string name="list_delete_desc">Delete: %1$s</string>
+    <string name="overlay_settings_title">Settings</string>
+    <string name="overlay_open_app">Open app</string>
+    <string name="overlay_live_diagnostics">Live diagnostics</string>
+    <string name="overlay_copy">Copy</string>
+    <string name="overlay_copied">Copied</string>
 </resources>

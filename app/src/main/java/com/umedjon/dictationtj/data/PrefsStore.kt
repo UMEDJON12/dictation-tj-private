@@ -53,26 +53,42 @@ object PrefsStore {
 
     private fun loadSettings(): AppSettings {
         val rawTextModels = splitPipe(prefs.getString("model_list", null), Defaults.TEXT_MODELS)
-        val textModels = if (!prefs.getBoolean("text_models_migrated_v11", false)) {
-            val merged = Defaults.mergeMissingItems(rawTextModels, Defaults.TEXT_MODELS)
+        val textModels = if (!prefs.getBoolean("text_models_migrated_v17", false)) {
+            val replaced = Defaults.TEXT_MODELS
             prefs.edit()
-                .putString("model_list", merged.joinToString("|"))
-                .putBoolean("text_models_migrated_v11", true)
+                .putString("model_list", replaced.joinToString("|"))
+                .putBoolean("text_models_migrated_v17", true)
                 .apply()
-            merged
+            replaced
         } else {
             rawTextModels
         }
         val rawTransModels = splitPipe(prefs.getString("model_list2", null), Defaults.TRANSCRIBE_MODELS)
-        val transModels = if (!prefs.getBoolean("transcribe_models_migrated_v11", false)) {
-            val merged = Defaults.mergeMissingItems(rawTransModels, Defaults.TRANSCRIBE_MODELS)
+        val transModels = if (!prefs.getBoolean("transcribe_models_migrated_v17", false)) {
+            val replaced = Defaults.TRANSCRIBE_MODELS
             prefs.edit()
-                .putString("model_list2", merged.joinToString("|"))
-                .putBoolean("transcribe_models_migrated_v11", true)
+                .putString("model_list2", replaced.joinToString("|"))
+                .putBoolean("transcribe_models_migrated_v17", true)
                 .apply()
-            merged
+            replaced
         } else {
             rawTransModels
+        }
+        val savedGeminiModel = prefs.getString("gemini_model", textModels.first()).orEmpty().ifBlank { textModels.first() }
+        val effectiveGeminiModel = if (savedGeminiModel in textModels) {
+            savedGeminiModel
+        } else {
+            val fallback = textModels.first()
+            prefs.edit().putString("gemini_model", fallback).apply()
+            fallback
+        }
+        val savedTransModel = prefs.getString("gemini_model2", "tinyasr-auto").orEmpty().ifBlank { "tinyasr-auto" }
+        val effectiveTransModel = if (savedTransModel in transModels) {
+            savedTransModel
+        } else {
+            val fallback = "tinyasr-auto"
+            prefs.edit().putString("gemini_model2", fallback).apply()
+            fallback
         }
         val rawHints = splitPipe(prefs.getString("hint_list", null), Defaults.HINTS)
         val hints = if (!prefs.getBoolean("hints_migrated_v2", false)) {
@@ -92,8 +108,8 @@ object PrefsStore {
             apiKey = prefs.getString("api_key", "").orEmpty().trim(),
             apiKeysList = keys,
             elevenLabsKey = prefs.getString("elevenlabs_api_key", "").orEmpty().trim(),
-            geminiModel = prefs.getString("gemini_model", textModels.first()).orEmpty().ifBlank { textModels.first() },
-            transcribeModel = prefs.getString("gemini_model2", "tinyasr-auto").orEmpty().ifBlank { "tinyasr-auto" },
+            geminiModel = effectiveGeminiModel,
+            transcribeModel = effectiveTransModel,
             textModels = textModels,
             transcribeModels = transModels,
             hints = hints,
@@ -107,6 +123,7 @@ object PrefsStore {
             silenceThreshold = prefs.getInt("silence_threshold", 2500),
             autoModelSwitch = prefs.getBoolean("auto_model_switch", true),
             enableTranslation = prefs.getBoolean("enable_translation", false),
+            liveFastTranslate = prefs.getBoolean("live_fast_translate", false),
             selectedLanguage = prefs.getString("selected_language", "русский").orEmpty().ifBlank { "русский" },
             languagesOrder = langs,
             addEmojis = prefs.getBoolean("add_emojis", false),
@@ -172,6 +189,7 @@ object PrefsStore {
             .putInt("silence_threshold", next.silenceThreshold)
             .putBoolean("auto_model_switch", next.autoModelSwitch)
             .putBoolean("enable_translation", next.enableTranslation)
+            .putBoolean("live_fast_translate", next.liveFastTranslate)
             .putString("selected_language", next.selectedLanguage)
             .putBoolean("add_emojis", next.addEmojis)
             .putString("emoji_mode", next.emojiMode)
@@ -267,6 +285,7 @@ object PrefsStore {
             put("silenceThreshold", s.silenceThreshold)
             put("autoModelSwitch", s.autoModelSwitch)
             put("enableTranslation", s.enableTranslation)
+            put("liveFastTranslate", s.liveFastTranslate)
             put("selectedLanguage", s.selectedLanguage)
             put("languagesOrder", JSONArray(s.languagesOrder))
             put("addEmojis", s.addEmojis)
@@ -406,6 +425,7 @@ object PrefsStore {
             readInt("silenceThreshold") { cur = cur.copy(silenceThreshold = it.coerceIn(100, 32000)) }
             readBool("autoModelSwitch") { cur = cur.copy(autoModelSwitch = it) }
             readBool("enableTranslation") { cur = cur.copy(enableTranslation = it) }
+            readBool("liveFastTranslate") { cur = cur.copy(liveFastTranslate = it) }
             readString("selectedLanguage") { if (it.isNotBlank()) cur = cur.copy(selectedLanguage = it.trim()) }
             readStringList("languagesOrder", allowEmpty = false) { cur = cur.copy(languagesOrder = it) }
             readBool("addEmojis") { cur = cur.copy(addEmojis = it) }

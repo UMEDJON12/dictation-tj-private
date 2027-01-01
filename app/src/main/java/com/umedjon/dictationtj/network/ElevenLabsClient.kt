@@ -10,7 +10,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -105,15 +104,23 @@ class ElevenLabsLiveClient(
     private val onInterim: (finalText: String, interimText: String) -> Unit,
     private val onDone: (finalText: String, diag: String, err: String) -> Unit,
 ) {
+    @Volatile
     private var ws: WebSocket? = null
+    @Volatile
     private var setupDone = false
+    private val stateLock = Any()
     private val pending = mutableListOf<String>()
     private val finalParts = mutableListOf<String>()
+    @Volatile
     private var lastInterim = ""
     private var pendingCommitted = ""
+    @Volatile
     private var finished = false
+    @Volatile
     private var lastErr = ""
+    @Volatile
     private var endRequestedAt = 0L
+    @Volatile
     private var msgCount = 0
     private val timerHandler = Handler(Looper.getMainLooper())
     private val finishRunnable = Runnable { finishOnce() }
@@ -124,47 +131,43 @@ class ElevenLabsLiveClient(
     }
 
     fun start() {
-        Thread {
-            try {
-                val tokReq = Request.Builder()
-                    .url("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe")
-                    .header("xi-api-key", settings.elevenLabsKey.trim())
-                    .post("".toRequestBody(null))
-                    .build()
-                val token = HttpShared.client.newCall(tokReq).execute().use { r ->
-                    val raw = r.body?.string().orEmpty()
-                    if (!r.isSuccessful) error("Token HTTP ${r.code}: ${raw.take(160)}")
-                    JSONObject(raw).getString("token")
-                }
-                connect(token)
-            } catch (e: Throwable) {
-                lastErr = "token:${e.message ?: e::class.java.simpleName}"
-                finishOnce()
-            }
-        }.start()
+        val key = settings.elevenLabsKey.trim()
+        if (key.isEmpty()) {
+            lastErr = "Нет сохранённого ключа ElevenLabs"
+            finishOnce()
+            return
+        }
+        connect(key)
     }
 
-    private fun connect(token: String) {
+    private fun connect(apiKey: String) {
         val (primary, secondary) = ElevenLabsClient.langParams(settings.liveLangMode)
+        val modelId = settings.transcribeModel.trim()
+        val isScribeV3Live = modelId.equals("scribe_v3_live", ignoreCase = true)
         val qs = buildString {
-            append("model_id=").append(settings.transcribeModel.trim())
+            append("model_id=").append(modelId)
             append("&audio_format=pcm_16000&commit_strategy=manual")
             if (primary.isNotEmpty()) append("&language_code=").append(primary)
-            for (sl in secondary) append("&secondary_language_codes=").append(sl)
+            for (sl in secondary) append("&secondary_languages=").append(sl)
+            if (isScribeV3Live && (secondary.isNotEmpty() || primary.isEmpty())) {
+                append("&multilang_mode=true")
+            }
             if (settings.elevenSmartEdit) {
                 append("&transcript_edit=").append(URLEncoder.encode(Defaults.ELEVENLABS_EDIT_PROMPT, "UTF-8").replace("+", "%20"))
             }
-            append("&token=").append(URLEncoder.encode(token, "UTF-8"))
         }
-        val req = Request.Builder().url("wss://api.elevenlabs.io/v1/speech-to-text/realtime?$qs").build()
+        val req = Request.Builder()
+            .url("wss://api.elevenlabs.io/v1/speech-to-text/realtime?$qs")
+            .header("xi-api-key", apiKey)
+            .build()
         ws = HttpShared.client.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 msgCount++
                 val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (val mt = obj.optString("message_type")) {
                     "session_started" -> {
-                        setupDone = true
-                        synchronized(pending) {
+                        synchronized(stateLock) {
+                            setupDone = true
                             for (m in pending) webSocket.send(m)
                             pending.clear()
                         }
@@ -172,25 +175,47 @@ class ElevenLabsLiveClient(
                     "partial_transcript" -> {
                         val t = obj.optString("text")
                         if (t.isNotEmpty()) {
-                            lastInterim = t
-                            onInterim(finalParts.joinToString(" "), t)
+                            val committedSnapshot = synchronized(stateLock) {
+                                lastInterim = t
+                                buildList {
+                                    addAll(finalParts)
+                                    if (pendingCommitted.isNotEmpty()) add(pendingCommitted)
+                                }.joinToString(" ")
+                            }
+                            onInterim(committedSnapshot, t)
                         }
                     }
                     "committed_transcript", "committed_transcript_with_timestamps" -> {
-                        val seg = obj.optString("text")
-                        if (settings.elevenSmartEdit && seg.isNotEmpty()) {
-                            pendingCommitted = seg
-                            lastInterim = seg
-                            if (endRequestedAt > 0L) scheduleFinish(1800L)
-                        } else {
-                            if (seg.isNotEmpty()) finalParts.add(seg)
-                            finishOnce()
+                        val seg = obj.optString("text").trim()
+                        val shouldFinish: Boolean
+                        val shouldSchedule: Boolean
+                        synchronized(stateLock) {
+                            if (settings.elevenSmartEdit && seg.isNotEmpty()) {
+                                pendingCommitted = if (pendingCommitted.isEmpty()) seg else "$pendingCommitted $seg"
+                                lastInterim = pendingCommitted
+                                shouldFinish = false
+                                shouldSchedule = endRequestedAt > 0L
+                            } else {
+                                if (seg.isNotEmpty()) finalParts.add(seg)
+                                shouldFinish = endRequestedAt > 0L
+                                shouldSchedule = false
+                            }
                         }
+                        if (shouldSchedule) scheduleFinish(1800L)
+                        if (shouldFinish) finishOnce()
                     }
                     "edited_transcript" -> {
-                        val ed = obj.optString("edited_text").ifBlank { obj.optString("text") }.ifBlank { pendingCommitted }
-                        if (ed.isNotEmpty()) finalParts.add(ed)
-                        finishOnce()
+                        val shouldFinish: Boolean
+                        synchronized(stateLock) {
+                            val ed = obj.optString("edited_text")
+                                .ifBlank { obj.optString("text") }
+                                .ifBlank { pendingCommitted }
+                                .trim()
+                            if (ed.isNotEmpty()) finalParts.add(ed)
+                            pendingCommitted = ""
+                            shouldFinish = endRequestedAt > 0L
+                        }
+                        if (shouldFinish) finishOnce()
                     }
                     "error", "auth_error", "quota_exceeded", "rate_limited", "transcriber_error", "input_error" -> {
                         lastErr = "server:$mt:${obj.optString("message", obj.optString("error"))}"
@@ -205,8 +230,13 @@ class ElevenLabsLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (pendingCommitted.isNotEmpty() && finalParts.isEmpty()) finalParts.add(pendingCommitted)
-                if (code != 1000 && lastErr.isEmpty() && finalParts.isEmpty()) lastErr = "closed:$code:$reason"
+                synchronized(stateLock) {
+                    if (pendingCommitted.isNotEmpty() && (endRequestedAt > 0L || finalParts.isEmpty())) {
+                        finalParts.add(pendingCommitted)
+                        pendingCommitted = ""
+                    }
+                    if (code != 1000 && lastErr.isEmpty() && finalParts.isEmpty()) lastErr = "closed:$code:$reason"
+                }
                 finishOnce()
             }
         })
@@ -230,9 +260,11 @@ class ElevenLabsLiveClient(
     }
 
     private fun sendOrQueue(msg: String) {
-        val cur = ws
-        if (setupDone && cur != null) cur.send(msg)
-        else synchronized(pending) { pending.add(msg) }
+        synchronized(stateLock) {
+            val cur = ws
+            if (setupDone && cur != null) cur.send(msg)
+            else pending.add(msg)
+        }
     }
 
     fun close() {
@@ -242,13 +274,19 @@ class ElevenLabsLiveClient(
     }
 
     private fun finishOnce() {
-        if (finished) return
-        finished = true
-        timerHandler.removeCallbacks(finishRunnable)
-        if (pendingCommitted.isNotEmpty() && finalParts.isEmpty()) finalParts.add(pendingCommitted)
-        val out = Defaults.cleanTranscriptNoiseTags(
-            finalParts.joinToString(" ").trim().ifEmpty { lastInterim.trim() }
-        )
+        val out: String
+        synchronized(stateLock) {
+            if (finished) return
+            finished = true
+            timerHandler.removeCallbacks(finishRunnable)
+            if (pendingCommitted.isNotEmpty()) {
+                finalParts.add(pendingCommitted)
+                pendingCommitted = ""
+            }
+            out = Defaults.cleanTranscriptNoiseTags(
+                finalParts.joinToString(" ").trim().ifEmpty { lastInterim.trim() }
+            )
+        }
         val elapsed = if (endRequestedAt > 0L) (System.currentTimeMillis() - endRequestedAt).coerceAtLeast(0L) else 0L
         val diag = buildString {
             appendLine("Движок: ElevenLabs Scribe Realtime (нативный OkHttp WebSocket)")

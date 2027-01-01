@@ -29,9 +29,9 @@ class DictationCoreTest {
         assertFalse(Defaults.isElevenLabs("gemini-transcribe-live-1"))
         assertEquals(EngineKind.TINYASR, Defaults.engineOf("tinyasr-auto"))
         assertEquals(EngineKind.GEMINI_LIVE, Defaults.engineOf("gemini-4-live"))
-        assertEquals(EngineKind.GEMINI_BATCH, Defaults.engineOf("gemini-2.5-flash"))
+        assertEquals(EngineKind.GEMINI_BATCH, Defaults.engineOf("gemini-3.5-flash"))
         assertEquals(EngineKind.ELEVENLABS_LIVE, Defaults.engineOf("scribe_v3_live"))
-        assertEquals(EngineKind.ELEVENLABS_BATCH, Defaults.engineOf("scribe_v3"))
+        assertEquals(EngineKind.ELEVENLABS_BATCH, Defaults.engineOf("elevenlabs-batch"))
     }
 
     @Test
@@ -157,8 +157,9 @@ class DictationCoreTest {
             apiKey = "gem-key-primary",
             apiKeysList = listOf("gem-key-primary", "gem-key-backup"),
             elevenLabsKey = "sk_test_123456",
-            geminiModel = "gemini-2.5-flash",
+            geminiModel = "gemini-3.5-flash",
             transcribeModel = "scribe_v3_live",
+            liveFastTranslate = true,
             hints = listOf("Сообщение", "Моя особая подсказка"),
             detectHints = false,
             transcribeCustomVocab = "Хуҷанд, Душанбе, Jieshuo",
@@ -190,6 +191,7 @@ class DictationCoreTest {
         assertEquals(original.liveLangMode, restored.liveLangMode)
         assertEquals(original.transcribeSmartMode, restored.transcribeSmartMode)
         assertEquals(original.elevenSmartEdit, restored.elevenSmartEdit)
+        assertEquals(original.liveFastTranslate, restored.liveFastTranslate)
         assertEquals(original.themeMode, restored.themeMode)
     }
 
@@ -210,32 +212,39 @@ class DictationCoreTest {
     }
 
     @Test
-    fun transcribeModelsListHasAll18ModelsAndCorrectRouting() {
-        val expected = listOf(
+    fun transcribeAndTextModelsListsMatchV17Spec() {
+        val expectedText = listOf(
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.6-flash",
+            "gemini-3.7-flash",
+        )
+        assertEquals(5, Defaults.TEXT_MODELS.size)
+        assertEquals(expectedText, Defaults.TEXT_MODELS)
+        assertEquals("gemini-3.1-flash-lite", AppSettings().geminiModel)
+
+        val expectedTranscribe = listOf(
+            "gemini-4-live",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.6-flash",
+            "gemini-3.7-flash",
+            "gemini-3.5-transcribe-live",
+            "gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
+            "gemini-transcribe-live-1",
+            "scribe_v3_live",
+            "gemini-live-1",
             "tinyasr-auto",
             "tinyasr-tg",
             "tinyasr-ru-en",
-            "gemini-transcribe-live-1",
-            "gemini-transcribe-1",
-            "gemini-live-1",
-            "gemini-4-live",
-            "gemini-3.5-transcribe-live",
-            "gemini-3.5-transcribe",
-            "gemini-3.8-live",
-            "gemini-3.8-live-extended-thinking",
-            "scribe_v3_live",
-            "scribe_v3",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
         )
-        assertEquals(18, Defaults.TRANSCRIBE_MODELS.size)
-        assertEquals(expected, Defaults.TRANSCRIBE_MODELS)
+        assertEquals(15, Defaults.TRANSCRIBE_MODELS.size)
+        assertEquals(expectedTranscribe, Defaults.TRANSCRIBE_MODELS)
         assertEquals("tinyasr-auto", AppSettings().transcribeModel)
-        assertTrue(Defaults.TEXT_MODELS.contains("gemini-3.6-flash"))
-        assertTrue(Defaults.TEXT_MODELS.contains("gemini-3.7-flash"))
+        assertFalse(AppSettings().liveFastTranslate)
 
         assertEquals(EngineKind.TINYASR, Defaults.engineOf("tinyasr-auto"))
         assertEquals(EngineKind.ELEVENLABS_LIVE, Defaults.engineOf("scribe_v3_live"))
@@ -267,6 +276,50 @@ class DictationCoreTest {
     }
 
     @Test
+    fun formatLiveErrorProducesReadableMessages() {
+        val jsonErr = """server:{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}"""
+        assertEquals("код 429, RESOURCE_EXHAUSTED, Quota exceeded", DictationController.formatLiveError(jsonErr))
+
+        val elevenErr = "server:rate_limited:Too many requests"
+        val elevenFmt = DictationController.formatLiveError(elevenErr)
+        assertFalse(elevenFmt.startsWith("server:"))
+        assertTrue(elevenFmt.contains("rate_limited"))
+        assertTrue(elevenFmt.contains("Too many requests"))
+
+        assertEquals(
+            "соединение закрыто сервером: 1011:Internal error",
+            DictationController.formatLiveError("closed:1011:Internal error"),
+        )
+        assertEquals("connection reset", DictationController.formatLiveError("wserror:connection reset"))
+        assertEquals("bad token", DictationController.formatLiveError("token:bad token"))
+    }
+
+    @Test
+    fun detectAudioMimeHandlesSupportedFormats() {
+        assertEquals("audio/wav", GeminiClient.detectAudioMime("rec_1.wav"))
+        assertEquals("audio/mp3", GeminiClient.detectAudioMime("track.MP3"))
+        assertEquals("audio/m4a", GeminiClient.detectAudioMime("voice.m4a"))
+        assertEquals("audio/ogg", GeminiClient.detectAudioMime("note.ogg"))
+        assertEquals("audio/aac", GeminiClient.detectAudioMime("clip.aac"))
+        assertEquals("audio/flac", GeminiClient.detectAudioMime("lossless.flac"))
+        assertEquals("audio/webm", GeminiClient.detectAudioMime("stream.webm"))
+        assertEquals("audio/opus", GeminiClient.detectAudioMime("tg.opus"))
+        assertEquals("audio/ogg", GeminiClient.detectAudioMime("unknown.bin"))
+    }
+
+    @Test
+    fun liveTranslateLangCodeMapsSupportedAndExcludesTajik() {
+        assertEquals("ru", GeminiClient.liveTranslateLangCode("русский"))
+        assertEquals("en", GeminiClient.liveTranslateLangCode("Английский"))
+        assertEquals("fa", GeminiClient.liveTranslateLangCode("персидский"))
+        assertEquals("zh-Hans", GeminiClient.liveTranslateLangCode("китайский упрощённый"))
+        assertEquals("zh-Hant", GeminiClient.liveTranslateLangCode("китайский традиционный"))
+        assertEquals("pt-PT", GeminiClient.liveTranslateLangCode("португальский"))
+        assertEquals(null, GeminiClient.liveTranslateLangCode("таджикский"))
+        assertEquals(null, GeminiClient.liveTranslateLangCode("Таджикский"))
+    }
+
+    @Test
     fun mergeMissingItemsPreservesOrderAndDeduplicatesCaseInsensitive() {
         val existing = listOf("custom-model", "Gemini-Live-1", "tinyasr-auto")
         val merged = Defaults.mergeMissingItems(existing, Defaults.TRANSCRIBE_MODELS)
@@ -275,7 +328,7 @@ class DictationCoreTest {
         assertEquals("tinyasr-auto", merged[2])
         assertEquals(1, merged.count { it.equals("gemini-live-1", ignoreCase = true) })
         assertEquals(1, merged.count { it.equals("tinyasr-auto", ignoreCase = true) })
-        assertEquals(19, merged.size)
+        assertEquals(16, merged.size)
         assertTrue(merged.contains("gemini-3.7-flash"))
         assertTrue(merged.contains("gemini-3.6-flash"))
     }

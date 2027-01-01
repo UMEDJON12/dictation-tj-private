@@ -39,6 +39,120 @@ data class GeminiLiveConfig(
 
 object GeminiClient {
     const val LIVE_FINAL_TAIL_MS = 130L
+    const val LIVE_TRANSLATE_MODEL = "gemini-4-live-translate"
+
+    private val LIVE_TRANSLATE_LANG_CODES = mapOf(
+        "русский" to "ru",
+        "английский" to "en",
+        "узбекский" to "uz",
+        "персидский" to "fa",
+        "арабский" to "ar",
+        "китайский упрощённый" to "zh-Hans",
+        "китайский традиционный" to "zh-Hant",
+        "турецкий" to "tr",
+        "казахский" to "kk",
+        "немецкий" to "de",
+        "французский" to "fr",
+        "испанский" to "es",
+        "итальянский" to "it",
+        "японский" to "ja",
+        "корейский" to "ko",
+        "украинский" to "uk",
+        "белорусский" to "be",
+        "азербайджанский" to "az",
+        "армянский" to "hy",
+        "грузинский" to "ka",
+        "польский" to "pl",
+        "португальский" to "pt-PT",
+        "хинди" to "hi",
+        "урду" to "ur",
+        "бенгальский" to "bn",
+        "венгерский" to "hu",
+        "вьетнамский" to "vi",
+        "греческий" to "el",
+        "датский" to "da",
+        "иврит" to "he",
+        "индонезийский" to "id",
+        "нидерландский" to "nl",
+        "норвежский" to "no",
+        "румынский" to "ro",
+        "сербский" to "sr",
+        "словацкий" to "sk",
+        "словенский" to "sl",
+        "тайский" to "th",
+        "финский" to "fi",
+        "хорватский" to "hr",
+        "чешский" to "cs",
+        "шведский" to "sv",
+        "эстонский" to "et",
+        "африкаанс" to "af",
+        "албанский" to "sq",
+        "амхарский" to "am",
+        "баскский" to "eu",
+        "бирманский" to "my",
+        "болгарский" to "bg",
+        "каталанский" to "ca",
+        "валлийский" to "cy",
+        "галисийский" to "gl",
+        "гуджарати" to "gu",
+        "хауса" to "ha",
+        "исландский" to "is",
+        "ирландский" to "ga",
+        "яванский" to "jv",
+        "каннада" to "kn",
+        "кхмерский" to "km",
+        "кыргызский" to "ky",
+        "лаосский" to "lo",
+        "латышский" to "lv",
+        "литовский" to "lt",
+        "македонский" to "mk",
+        "малайский" to "ms",
+        "малаялам" to "ml",
+        "мальтийский" to "mt",
+        "маори" to "mi",
+        "маратхи" to "mr",
+        "монгольский" to "mn",
+        "непальский" to "ne",
+        "панджаби" to "pa",
+        "пушту" to "ps",
+        "сингальский" to "si",
+        "сунданский" to "su",
+        "тагальский" to "tl",
+        "тамильский" to "ta",
+        "телугу" to "te",
+        "филиппинский" to "fil",
+        "гаитянский креольский" to "ht",
+        "игбо" to "ig",
+        "йоруба" to "yo",
+        "зулу" to "zu",
+    )
+
+    fun liveTranslateLangCode(russianName: String): String? {
+        val key = russianName.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (key == "таджикский") return null
+        return LIVE_TRANSLATE_LANG_CODES[key]
+    }
+
+    fun detectAudioMime(fileName: String): String {
+        val low = fileName.trim().lowercase()
+        return when {
+            low.endsWith(".wav") -> "audio/wav"
+            low.endsWith(".mp3") -> "audio/mp3"
+            low.endsWith(".m4a") -> "audio/m4a"
+            low.endsWith(".aac") -> "audio/aac"
+            low.endsWith(".flac") -> "audio/flac"
+            low.endsWith(".webm") -> "audio/webm"
+            low.endsWith(".opus") -> "audio/opus"
+            else -> "audio/ogg"
+        }
+    }
+
+    fun parseCustomVocab(raw: String): List<String> =
+        raw.split(Regex("[,;\\r\\n]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(1000)
 
     fun resolveLiveConfig(model: String, requested: String): GeminiLiveConfig {
         val m = model.trim().lowercase()
@@ -78,7 +192,7 @@ object GeminiClient {
         val key = settings.apiKey.trim()
         require(key.isNotEmpty()) { "Нет сохранённого API-ключа Gemini" }
         val b64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
-        val mime = if (file.name.lowercase().endsWith(".wav")) "audio/wav" else "audio/ogg"
+        val mime = detectAudioMime(file.name)
         var prompt = "Транскрибируй это аудио. Верни только текст транскрипции, без комментариев."
         val isTranscribeOnly = settings.transcribeModel.lowercase().contains("transcribe")
         if (!isTranscribeOnly && !settings.dopApi) {
@@ -94,14 +208,22 @@ object GeminiClient {
         val body: JSONObject
         if (useInteractions) {
             url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+            val langCodes = LiveLangMode.entries.find { it.value == settings.liveLangMode }?.codes.orEmpty()
+            val vocab = parseCustomVocab(settings.transcribeCustomVocab)
+            val transCfg = JSONObject()
+            if (langCodes.isNotEmpty()) transCfg.put("language_codes", JSONArray(langCodes))
+            if (vocab.isNotEmpty()) transCfg.put("custom_vocabulary", JSONArray(vocab))
+            if (settings.transcribeSmartMode) transCfg.put("mode", "smart")
             body = JSONObject()
                 .put("model", settings.transcribeModel)
                 .put(
                     "input",
                     JSONArray()
-                        .put(JSONObject().put("type", "text").put("text", prompt))
                         .put(JSONObject().put("type", "audio").put("data", b64).put("mime_type", mime))
                 )
+            if (transCfg.length() > 0) {
+                body.put("generation_config", JSONObject().put("transcription_config", transCfg))
+            }
         } else {
             url = "https://generativelanguage.googleapis.com/v1beta/models/${settings.transcribeModel}:generateContent"
             body = JSONObject().put(
@@ -115,6 +237,12 @@ object GeminiClient {
                     )
                 )
             )
+            if (settings.transcribeModel.trim().lowercase().startsWith("gemini-3.")) {
+                body.put(
+                    "generationConfig",
+                    JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                )
+            }
         }
         val req = Request.Builder()
             .url(url)
@@ -185,6 +313,14 @@ object GeminiClient {
         for (attempt in 0 until maxAttempts) {
             val curModel = models[idx]
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$curModel:generateContent"
+            val genCfg = JSONObject()
+                .put("temperature", 0.1)
+                .put("maxOutputTokens", 2500)
+                .put("topP", 0.95)
+                .put("topK", 40)
+            if (curModel.trim().lowercase().startsWith("gemini-3.") && !(settings.chatMode && settings.detailedAnswers)) {
+                genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+            }
             val payload = JSONObject()
                 .put(
                     "contents",
@@ -193,14 +329,7 @@ object GeminiClient {
                             .put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
                     )
                 )
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("temperature", 0.1)
-                        .put("maxOutputTokens", 2500)
-                        .put("topP", 0.95)
-                        .put("topK", 40)
-                )
+                .put("generationConfig", genCfg)
                 .put(
                     "safetySettings",
                     JSONArray()
@@ -241,16 +370,26 @@ object GeminiClient {
 class GeminiLiveClient(
     private val settings: AppSettings,
     private val onInterim: (finalText: String, interimText: String) -> Unit,
-    private val onDone: (finalText: String, diag: String, err: String) -> Unit,
+    private val onDone: (finalText: String, diag: String, err: String, sourceText: String) -> Unit,
+    private val translateTargetCode: String? = null,
 ) {
+    private val isTranslateMode = !translateTargetCode.isNullOrBlank()
+    private val isSmartMode = !isTranslateMode &&
+        settings.transcribeModel.trim().lowercase().contains("transcribe") &&
+        settings.transcribeSmartMode
     @Volatile
     private var ws: WebSocket? = null
-    private var cfg: GeminiLiveConfig = GeminiClient.resolveLiveConfig(settings.transcribeModel, settings.liveThinkingLevel)
+    private var cfg: GeminiLiveConfig = if (isTranslateMode) {
+        GeminiLiveConfig("AUDIO", null, "v1beta", "Быстрый голосовой перевод ($translateTargetCode)")
+    } else {
+        GeminiClient.resolveLiveConfig(settings.transcribeModel, settings.liveThinkingLevel)
+    }
     @Volatile
     private var setupDone = false
     private val pending = mutableListOf<String>()
     private var chunksSent = 0
     private val finalSb = StringBuilder()
+    private val sourceSb = StringBuilder()
     private var lastInterim = ""
     private var longestInterim = ""
     private var interimCount = 0
@@ -285,9 +424,10 @@ class GeminiLiveClient(
     }
 
     private fun connect(modality: String) {
-        val model = settings.transcribeModel.trim().lowercase()
+        val model = if (isTranslateMode) GeminiClient.LIVE_TRANSLATE_MODEL else settings.transcribeModel.trim().lowercase()
         val key = settings.apiKey.trim()
         val langCodes = LiveLangMode.entries.find { it.value == settings.liveLangMode }?.codes.orEmpty()
+        val vocab = GeminiClient.parseCustomVocab(settings.transcribeCustomVocab)
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent"
         val req = Request.Builder()
             .url(url)
@@ -295,33 +435,52 @@ class GeminiLiveClient(
             .build()
         ws = HttpShared.client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val genCfg = JSONObject().put("responseModalities", JSONArray().put(modality))
-                if (cfg.thinkingLevel != null) {
-                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", cfg.thinkingLevel))
-                }
-                val setup = JSONObject()
-                    .put("model", "models/$model")
-                    .put("generationConfig", genCfg)
-                    .put(
-                        "realtimeInputConfig",
-                        JSONObject().put("automaticActivityDetection", JSONObject().put("disabled", true))
-                    )
-                if (modality == "AUDIO") {
-                    setup.put(
-                        "systemInstruction",
-                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Always listen carefully and respond to every user utterance.")))
-                    )
-                    setup.put("inputAudioTranscription", JSONObject().put("languageCodes", JSONArray(langCodes)))
-                    setup.put("outputAudioTranscription", JSONObject())
+                val setup = if (isTranslateMode) {
+                    val genCfg = JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put(
+                            "translationConfig",
+                            JSONObject()
+                                .put("targetLanguageCode", translateTargetCode)
+                                .put("echoTargetLanguage", true)
+                        )
+                    JSONObject()
+                        .put("model", "models/$model")
+                        .put("generationConfig", genCfg)
+                        .put("inputAudioTranscription", JSONObject())
+                        .put("outputAudioTranscription", JSONObject())
                 } else {
-                    val iat = JSONObject().put("languageCodes", JSONArray(langCodes))
-                    if (model.contains("transcribe")) {
-                        if (settings.transcribeSmartMode) iat.put("mode", "SMART")
-                        val vocab = settings.transcribeCustomVocab.split(Regex("[,;\\r\\n]+"))
-                            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(1000)
-                        if (vocab.isNotEmpty()) iat.put("customVocabulary", JSONArray(vocab))
+                    val genCfg = JSONObject().put("responseModalities", JSONArray().put(modality))
+                    if (cfg.thinkingLevel != null) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", cfg.thinkingLevel))
                     }
-                    setup.put("inputAudioTranscription", iat)
+                    val s = JSONObject()
+                        .put("model", "models/$model")
+                        .put("generationConfig", genCfg)
+                        .put(
+                            "realtimeInputConfig",
+                            JSONObject().put("automaticActivityDetection", JSONObject().put("disabled", true))
+                        )
+                    if (modality == "AUDIO") {
+                        s.put(
+                            "systemInstruction",
+                            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Always listen carefully and respond to every user utterance.")))
+                        )
+                        val iat = JSONObject().put("languageCodes", JSONArray(langCodes))
+                        if (vocab.isNotEmpty() && (model == "gemini-live-1" || model == "gemini-4-live")) {
+                            iat.put("customVocabulary", JSONArray(vocab))
+                        }
+                        s.put("inputAudioTranscription", iat)
+                        s.put("outputAudioTranscription", JSONObject())
+                    } else {
+                        val iat = JSONObject().put("languageCodes", JSONArray(langCodes))
+                        if (model.contains("transcribe")) {
+                            if (settings.transcribeSmartMode) iat.put("mode", "SMART")
+                            if (vocab.isNotEmpty()) iat.put("customVocabulary", JSONArray(vocab))
+                        }
+                        s.put("inputAudioTranscription", iat)
+                    }
+                    s
                 }
                 setupSent = JSONObject().put("setup", setup).toString().replace("\\/", "/")
                 webSocket.send(setupSent)
@@ -376,7 +535,9 @@ class GeminiLiveClient(
         }
         if (resp.has("setupComplete")) {
             synchronized(pending) {
-                webSocket.send("""{"realtimeInput":{"activityStart":{}}}""")
+                if (!isTranslateMode) {
+                    webSocket.send("""{"realtimeInput":{"activityStart":{}}}""")
+                }
                 for (msg in pending) {
                     webSocket.send(msg)
                     if (isAudioChunk(msg)) chunksSent++
@@ -402,7 +563,9 @@ class GeminiLiveClient(
                 interimCount++
                 lastInterim = inter
                 if (inter.length >= longestInterim.length) longestInterim = inter
-                onInterim(finalSb.toString(), inter)
+                if (!isTranslateMode) {
+                    onInterim(finalSb.toString(), inter)
+                }
                 if (endRequestedAt > 0L) {
                     val now = System.currentTimeMillis()
                     val capMs = settings.timeoutMs.coerceIn(10_000L, 25_000L)
@@ -414,14 +577,35 @@ class GeminiLiveClient(
             }
             sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { txt ->
                 inputChunks++
-                finalSb.append(txt)
-                onInterim(finalSb.toString(), "")
-                if (endRequestedAt > 0L) {
-                    // Final text arrived after stop: wait briefly for any trailing fragment, then finish fast.
-                    scheduleFinish(GeminiClient.LIVE_FINAL_TAIL_MS)
+                if (isTranslateMode) {
+                    sourceSb.append(txt)
+                } else {
+                    if (isSmartMode) {
+                        finalSb.setLength(0)
+                        finalSb.append(txt)
+                    } else {
+                        finalSb.append(txt)
+                    }
+                    onInterim(finalSb.toString(), "")
+                    if (endRequestedAt > 0L) {
+                        // Final text arrived after stop: wait briefly for any trailing fragment, then finish fast.
+                        scheduleFinish(GeminiClient.LIVE_FINAL_TAIL_MS)
+                    }
                 }
             }
-            if (sc.optBoolean("turnComplete") && endRequestedAt > 0L && (finalSb.isNotEmpty() || longestInterim.isNotEmpty())) {
+            if (isTranslateMode) {
+                sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { tr ->
+                    finalSb.append(tr)
+                    onInterim(finalSb.toString(), "")
+                    if (endRequestedAt > 0L) {
+                        scheduleFinish(GeminiClient.LIVE_FINAL_TAIL_MS)
+                    }
+                }
+            }
+            if ((sc.optBoolean("turnComplete") || sc.optBoolean("generationComplete")) &&
+                endRequestedAt > 0L &&
+                (finalSb.isNotEmpty() || sourceSb.isNotEmpty() || longestInterim.isNotEmpty())
+            ) {
                 timerHandler.removeCallbacks(finishRunnable)
                 finishOnce()
             }
@@ -436,12 +620,16 @@ class GeminiLiveClient(
 
     fun endStream() {
         endRequestedAt = System.currentTimeMillis()
-        sendOrQueue("""{"realtimeInput":{"activityEnd":{}}}""")
+        if (isTranslateMode) {
+            sendOrQueue("""{"realtimeInput":{"audioStreamEnd":true}}""")
+        } else {
+            sendOrQueue("""{"realtimeInput":{"activityEnd":{}}}""")
+        }
         val waitMs = GeminiClient.computeLiveEndWaitMs(
-            model = settings.transcribeModel,
+            model = if (isTranslateMode) GeminiClient.LIVE_TRANSLATE_MODEL else settings.transcribeModel,
             hasFinal = finalSb.isNotEmpty(),
             timeoutMs = settings.timeoutMs,
-            hasInterim = longestInterim.isNotBlank(),
+            hasInterim = !isTranslateMode && longestInterim.isNotBlank(),
         )
         scheduleFinish(waitMs)
     }
@@ -487,12 +675,13 @@ class GeminiLiveClient(
         timerHandler.removeCallbacks(finishRunnable)
         val (sentCount, pendingCount) = synchronized(pending) { chunksSent to pending.size }
         var text = finalSb.toString().trim()
+        val sourceText = sourceSb.toString().trim()
         var smartNote = ""
-        if (text.isEmpty() && longestInterim.isNotBlank()) {
+        if (!isTranslateMode && text.isEmpty() && longestInterim.isNotBlank()) {
             text = longestInterim.trim()
             smartNote = "ТАЙМАУТ ФИНАЛА: взят накопленный interim (${text.length} симв.)"
         }
-        if (text.isNotEmpty() && settings.transcribeSmartMode && settings.transcribeModel.lowercase().contains("transcribe")) {
+        if (!isTranslateMode && text.isNotEmpty() && settings.transcribeSmartMode && settings.transcribeModel.lowercase().contains("transcribe")) {
             val rawLen = longestInterim.trim().length
             if (rawLen >= 80 && text.length < (rawLen * 0.65).toInt()) {
                 text = longestInterim.trim()
@@ -503,8 +692,11 @@ class GeminiLiveClient(
         val rawTrim = longestInterim.trim()
         val finalTrim = text.trim()
         val diag = buildString {
-            appendLine("Движок: Gemini Live (нативный OkHttp WebSocket, без WebView)")
-            appendLine("Модель: ${settings.transcribeModel}")
+            appendLine(
+                if (isTranslateMode) "Движок: Gemini Live Translate ($translateTargetCode)"
+                else "Движок: Gemini Live (нативный OkHttp WebSocket, без WebView)"
+            )
+            appendLine("Модель: ${if (isTranslateMode) GeminiClient.LIVE_TRANSLATE_MODEL else settings.transcribeModel}")
             appendLine("Endpoint: ${cfg.apiVersion} | thinkingLevel: ${cfg.thinkingLevel ?: "по умолчанию"}")
             appendLine("Комментарий: ${cfg.note}")
             appendLine("setupComplete: ${if (setupDone) "Да" else "Нет"}")
@@ -513,6 +705,9 @@ class GeminiLiveClient(
             appendLine("thoughtsTokenCount: $thoughtsTokens | thought parts: ${if (hasThoughtParts) "Да" else "Нет"}")
             appendLine("Задержка после остановки: $elapsed мс")
             appendLine("Кадров / inputTranscription / interim: $msgCount / $inputChunks / $interimCount")
+            if (isTranslateMode && sourceText.isNotEmpty()) {
+                appendLine("Исходная речь: $sourceText")
+            }
             if (rawTrim.isNotEmpty()) {
                 if (rawTrim == finalTrim) {
                     appendLine("SMART-сравнение: сырой (interim) и финал совпали (${finalTrim.length} симв.)")
@@ -528,6 +723,6 @@ class GeminiLiveClient(
             appendLine("setup JSON: $setupSent")
         }
         close()
-        onDone(text, diag, lastErr)
+        onDone(text, diag, lastErr, sourceText)
     }
 }

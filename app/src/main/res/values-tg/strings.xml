@@ -35,9 +35,9 @@
     <string name="overlay_start_desc">Оғози диктовка TJ</string>
     <string name="overlay_stop_desc">Истодани диктовка TJ, сабт меравад</string>
     <string name="overlay_processing_desc">Коркарди овоз Диктовка TJ</string>
-    <string name="overlay_btn_idle">● Диктовка</string>
-    <string name="overlay_btn_recording">■ Исто</string>
-    <string name="overlay_btn_processing">…</string>
+    <string name="overlay_btn_idle">Диктовка</string>
+    <string name="overlay_btn_recording">Исто</string>
+    <string name="overlay_btn_processing">Коркард…</string>
     <string name="overlay_state_idle">Омода ба сабт</string>
     <string name="overlay_state_recording">Сабт меравад</string>
     <string name="overlay_state_processing">Коркард</string>
@@ -76,4 +76,14 @@
     <string name="backup_restored">Танзимот барқарор шуданд (%1$d)</string>
     <string name="backup_save_error">Захираи танзимот нашуд: %1$s</string>
     <string name="backup_restore_error">Барқарори танзимот нашуд: %1$s</string>
+    <string name="pref_live_fast_translate">Тарҷумаи зуди овозӣ (gemini-4-live-translate)</string>
+    <string name="list_move_top_desc">Ба аввал кӯчондан: %1$s</string>
+    <string name="list_move_up_desc">Ба боло кӯчондан: %1$s</string>
+    <string name="list_move_down_desc">Ба поён кӯчондан: %1$s</string>
+    <string name="list_delete_desc">Нест кардан: %1$s</string>
+    <string name="overlay_settings_title">Танзимот</string>
+    <string name="overlay_open_app">Кушодани барнома</string>
+    <string name="overlay_live_diagnostics">Ташхиси Live</string>
+    <string name="overlay_copy">Нусхабардорӣ</string>
+    <string name="overlay_copied">Нусхабардорӣ шуд</string>
 </resources>
