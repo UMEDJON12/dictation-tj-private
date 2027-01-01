@@ -177,10 +177,22 @@ object GeminiClient {
         hasFinal: Boolean,
         timeoutMs: Long,
         hasInterim: Boolean = false,
+        isSmartMode: Boolean = false,
+        audioDurationMs: Long = 0L,
+        isReplay: Boolean = false,
     ): Long {
         if (hasFinal) return LIVE_FINAL_TAIL_MS
-        if (hasInterim) return timeoutMs.coerceIn(4_500L, 6_000L)
+        if (isReplay) {
+            return maxOf(12_000L, audioDurationMs / 2 + 8_000L).coerceAtMost(60_000L)
+        }
         val m = model.trim().lowercase()
+        if (hasInterim) {
+            return if (isSmartMode && m.contains("transcribe")) {
+                maxOf(timeoutMs, 10_000L).coerceAtMost(18_000L)
+            } else {
+                timeoutMs.coerceIn(4_500L, 6_000L)
+            }
+        }
         return if (m.contains("transcribe")) {
             timeoutMs.coerceIn(10_000L, 25_000L)
         } else {
@@ -372,11 +384,18 @@ class GeminiLiveClient(
     private val onInterim: (finalText: String, interimText: String) -> Unit,
     private val onDone: (finalText: String, diag: String, err: String, sourceText: String) -> Unit,
     private val translateTargetCode: String? = null,
+    private val audioDurationMs: Long = 0L,
+    private val isReplay: Boolean = false,
 ) {
     private val isTranslateMode = !translateTargetCode.isNullOrBlank()
     private val isSmartMode = !isTranslateMode &&
         settings.transcribeModel.trim().lowercase().contains("transcribe") &&
         settings.transcribeSmartMode
+    private val finishCapMs: Long = if (isReplay) {
+        maxOf(15_000L, audioDurationMs / 2 + 12_000L).coerceAtMost(60_000L)
+    } else {
+        maxOf(settings.timeoutMs, if (isSmartMode) 12_000L else 10_000L).coerceAtMost(25_000L)
+    }
     @Volatile
     private var ws: WebSocket? = null
     private var cfg: GeminiLiveConfig = if (isTranslateMode) {
@@ -568,10 +587,9 @@ class GeminiLiveClient(
                 }
                 if (endRequestedAt > 0L) {
                     val now = System.currentTimeMillis()
-                    val capMs = settings.timeoutMs.coerceIn(10_000L, 25_000L)
-                    val remainingToCap = capMs - (now - endRequestedAt)
-                    if (remainingToCap > 0L && (finishDeadlineAt - now) < 3000L) {
-                        scheduleFinish(minOf(3000L, remainingToCap))
+                    val remainingToCap = finishCapMs - (now - endRequestedAt)
+                    if (remainingToCap > 0L && (finishDeadlineAt - now) < 4_000L) {
+                        scheduleFinish(minOf(4_000L, remainingToCap))
                     }
                 }
             }
@@ -630,6 +648,9 @@ class GeminiLiveClient(
             hasFinal = finalSb.isNotEmpty(),
             timeoutMs = settings.timeoutMs,
             hasInterim = !isTranslateMode && longestInterim.isNotBlank(),
+            isSmartMode = isSmartMode,
+            audioDurationMs = audioDurationMs,
+            isReplay = isReplay,
         )
         scheduleFinish(waitMs)
     }
@@ -657,10 +678,13 @@ class GeminiLiveClient(
         if (endRequestedAt > 0L && !finishedReported) {
             val now = System.currentTimeMillis()
             val waitMs = GeminiClient.computeLiveEndWaitMs(
-                model = settings.transcribeModel,
+                model = if (isTranslateMode) GeminiClient.LIVE_TRANSLATE_MODEL else settings.transcribeModel,
                 hasFinal = finalSb.isNotEmpty(),
                 timeoutMs = settings.timeoutMs,
-                hasInterim = longestInterim.isNotBlank(),
+                hasInterim = !isTranslateMode && longestInterim.isNotBlank(),
+                isSmartMode = isSmartMode,
+                audioDurationMs = audioDurationMs,
+                isReplay = isReplay,
             )
             val deadline = if (finishDeadlineAt > 0L) finishDeadlineAt else endRequestedAt + waitMs
             if (now >= deadline) {

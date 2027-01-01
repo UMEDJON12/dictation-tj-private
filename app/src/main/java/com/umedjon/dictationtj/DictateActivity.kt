@@ -69,13 +69,7 @@ class DictateActivity : Activity() {
             val a11y = DictationAccessibilityService.instance
             if (a11y != null && !PrefsStore.settings.value.focusMode && a11y.findEditableNode() == null) {
                 PrefsStore.saveLaunchInfo(source, "нет поля ввода -> открыты настройки")
-                startActivity(
-                    Intent(this, MainActivity::class.java).apply {
-                        putExtra("open_settings", true)
-                        putExtra("tab", 0)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                )
+                a11y.showFullSettingsOverlay()
                 finishNoAnim()
                 return
             }

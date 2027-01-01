@@ -61,6 +61,16 @@ class DictationCoreTest {
         assertEquals("tg" to listOf("ru"), ElevenLabsClient.langParams("TG_RU"))
         assertEquals("" to emptyList<String>(), ElevenLabsClient.langParams("AUTO"))
         assertEquals("1 234 567", AudioUtils.formatIntSpaces(1_234_567L))
+
+        val qsTgRu = ElevenLabsClient.buildRealtimeQuery("scribe_v3_live", "TG_RU", elevenSmartEdit = false)
+        assertFalse(qsTgRu.contains("multilang_mode"))
+        assertTrue(qsTgRu.contains("model_id=scribe_v3_live"))
+        assertTrue(qsTgRu.contains("language_code=tg"))
+        assertTrue(qsTgRu.contains("secondary_languages=ru"))
+
+        val qsAuto = ElevenLabsClient.buildRealtimeQuery("scribe_v3_live", "AUTO", elevenSmartEdit = false)
+        assertFalse(qsAuto.contains("multilang_mode"))
+        assertFalse(qsAuto.contains("language_code="))
     }
 
     @Test
@@ -84,6 +94,77 @@ class DictationCoreTest {
         assertEquals(4_500L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 2_000L, hasInterim = true))
         assertEquals(5_000L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = false, timeoutMs = 5_000L, hasInterim = true))
         assertEquals(130L, GeminiClient.computeLiveEndWaitMs("gemini-transcribe-live-1", hasFinal = true, timeoutMs = 15_000L, hasInterim = true))
+
+        // SMART mode with interim extends timeout so long phrases don't get cut off at 5s
+        val smartWait = GeminiClient.computeLiveEndWaitMs(
+            "gemini-transcribe-live-1",
+            hasFinal = false,
+            timeoutMs = 5_000L,
+            hasInterim = true,
+            isSmartMode = true,
+        )
+        assertTrue(smartWait >= 10_000L)
+        assertEquals(10_000L, smartWait)
+        assertEquals(
+            18_000L,
+            GeminiClient.computeLiveEndWaitMs(
+                "gemini-transcribe-live-1",
+                hasFinal = false,
+                timeoutMs = 30_000L,
+                hasInterim = true,
+                isSmartMode = true,
+            ),
+        )
+        assertEquals(
+            130L,
+            GeminiClient.computeLiveEndWaitMs(
+                "gemini-transcribe-live-1",
+                hasFinal = true,
+                timeoutMs = 5_000L,
+                hasInterim = true,
+                isSmartMode = true,
+            ),
+        )
+
+        // Replay of long recordings scales wait time with audio duration up to 60s
+        val replayLong = GeminiClient.computeLiveEndWaitMs(
+            "gemini-transcribe-live-1",
+            hasFinal = false,
+            timeoutMs = 5_000L,
+            audioDurationMs = 52_000L,
+            isReplay = true,
+        )
+        assertTrue(replayLong in 34_000L..60_000L)
+        assertEquals(
+            12_000L,
+            GeminiClient.computeLiveEndWaitMs(
+                "gemini-transcribe-live-1",
+                hasFinal = false,
+                timeoutMs = 5_000L,
+                audioDurationMs = 4_000L,
+                isReplay = true,
+            ),
+        )
+        assertEquals(
+            60_000L,
+            GeminiClient.computeLiveEndWaitMs(
+                "gemini-transcribe-live-1",
+                hasFinal = false,
+                timeoutMs = 5_000L,
+                audioDurationMs = 150_000L,
+                isReplay = true,
+            ),
+        )
+        assertEquals(
+            130L,
+            GeminiClient.computeLiveEndWaitMs(
+                "gemini-transcribe-live-1",
+                hasFinal = true,
+                timeoutMs = 5_000L,
+                audioDurationMs = 52_000L,
+                isReplay = true,
+            ),
+        )
     }
 
     @Test

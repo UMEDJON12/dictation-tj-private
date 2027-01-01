@@ -68,6 +68,7 @@
     <string name="overlay_qs_auto_send">Худирсол: %1$s</string>
     <string name="overlay_toggle_on">Фаъол</string>
     <string name="overlay_toggle_off">Хомӯш</string>
+    <string name="overlay_choice_selected">интихоб шуд</string>
     <string name="overlay_full_settings">Танзимоти пурра</string>
     <string name="backup_section_title">Нусхаи эҳтиётии танзимот</string>
     <string name="backup_save_button">Захираи танзимот дар файл</string>

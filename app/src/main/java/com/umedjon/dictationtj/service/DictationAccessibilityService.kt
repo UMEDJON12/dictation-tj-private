@@ -533,12 +533,12 @@ class DictationAccessibilityService : AccessibilityService() {
         modalPlayingIndex = -1
     }
 
-    private fun registerModalBackCallback(view: View) {
+    private fun registerModalBackCallback(view: View, onBack: () -> Unit) {
         if (Build.VERSION.SDK_INT < 33 || modalBackCallback != null) return
         runCatching {
             val dispatcher = view.findOnBackInvokedDispatcher() ?: return@runCatching
             val cb = OnBackInvokedCallback {
-                dismissModalOverlay(restoreInputFocus = true)
+                onBack()
             }
             dispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_OVERLAY,
@@ -609,14 +609,18 @@ class DictationAccessibilityService : AccessibilityService() {
         if (!desc.isNullOrBlank()) contentDescription = desc
     }
 
-    private fun showModalOverlayCard(card: LinearLayout, focusTarget: View) {
+    private fun showModalOverlayCard(card: LinearLayout, focusTarget: View, onDismiss: (() -> Unit)? = null) {
         val wm = windowManager ?: return
         removeModalOverlayImmediate()
+
+        val handleDismiss: () -> Unit = {
+            if (onDismiss != null) onDismiss() else dismissModalOverlay(restoreInputFocus = true)
+        }
 
         val root = object : FrameLayout(this@DictationAccessibilityService) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    dismissModalOverlay(restoreInputFocus = true)
+                    handleDismiss()
                     return true
                 }
                 return super.dispatchKeyEvent(event)
@@ -626,12 +630,12 @@ class DictationAccessibilityService : AccessibilityService() {
             isClickable = true
             isFocusable = true
             isFocusableInTouchMode = true
-            setOnClickListener { dismissModalOverlay(restoreInputFocus = true) }
+            setOnClickListener { handleDismiss() }
         }
         if (Build.VERSION.SDK_INT >= 33) {
             root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
-                    registerModalBackCallback(v)
+                    registerModalBackCallback(v, handleDismiss)
                 }
 
                 override fun onViewDetachedFromWindow(v: View) {
@@ -703,8 +707,6 @@ class DictationAccessibilityService : AccessibilityService() {
         checked: Boolean,
         onToggle: (Boolean) -> Unit,
     ): CheckBox = CheckBox(this).apply {
-        val onLabel = getString(R.string.overlay_toggle_on)
-        val offLabel = getString(R.string.overlay_toggle_off)
         text = label
         isChecked = checked
         setTextColor(Color.WHITE)
@@ -714,11 +716,8 @@ class DictationAccessibilityService : AccessibilityService() {
         minHeight = dp(48)
         setPadding(dp(4), dp(6), dp(4), dp(6))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        contentDescription = "$label: ${if (checked) onLabel else offLabel}"
         setOnCheckedChangeListener { _, isCheckedNow ->
-            contentDescription = "$label: ${if (isCheckedNow) onLabel else offLabel}"
             onToggle(isCheckedNow)
-            TtsHelper.speak("$label: ${if (isCheckedNow) onLabel else offLabel}")
         }
     }
 
@@ -796,7 +795,7 @@ class DictationAccessibilityService : AccessibilityService() {
             var selectedBtn: View? = null
             for ((label, value) in options) {
                 val isSelected = value == selectedValue
-                val btnText = if (isSelected) "$label (${getString(R.string.overlay_toggle_on)})" else label
+                val btnText = if (isSelected) "$label (${getString(R.string.overlay_choice_selected)})" else label
                 val btn = makeModalButton(
                     text = btnText,
                     bgColorHex = if (isSelected) "#1B6EF3" else "#2A3238",
@@ -835,7 +834,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)),
             )
 
-            showModalOverlayCard(card, selectedBtn ?: titleView)
+            showModalOverlayCard(card, selectedBtn ?: titleView, onDismiss = onBack)
             selectedBtn?.let { target ->
                 scroll.post {
                     runCatching { scroll.smoothScrollTo(0, (target.top - dp(48)).coerceAtLeast(0)) }
@@ -844,7 +843,7 @@ class DictationAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun showDiagnosticsOverlay(report: String, returnToSettings: Boolean = false) {
+    fun showDiagnosticsOverlay(report: String, returnToSettings: Boolean = false, returnScrollY: Int = 0) {
         mainHandler.post {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -898,7 +897,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 bgColorHex = "#424242",
             )
             closeBtn.setOnClickListener {
-                if (returnToSettings) showFullSettingsOverlay()
+                if (returnToSettings) showFullSettingsOverlay(initialScrollY = returnScrollY)
                 else dismissModalOverlay(restoreInputFocus = true)
             }
             btnRow.addView(
@@ -910,7 +909,13 @@ class DictationAccessibilityService : AccessibilityService() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
 
-            showModalOverlayCard(card, titleView)
+            showModalOverlayCard(
+                card,
+                titleView,
+                onDismiss = if (returnToSettings) {
+                    { showFullSettingsOverlay(initialScrollY = returnScrollY) }
+                } else null,
+            )
         }
     }
 
@@ -1115,7 +1120,11 @@ class DictationAccessibilityService : AccessibilityService() {
                 )
                 diagBtn.setOnClickListener {
                     flushTextInputs()
-                    showDiagnosticsOverlay(PrefsStore.diagReport.value, returnToSettings = true)
+                    showDiagnosticsOverlay(
+                        PrefsStore.diagReport.value,
+                        returnToSettings = true,
+                        returnScrollY = scroll.scrollY,
+                    )
                 }
                 addRow(diagBtn)
             }

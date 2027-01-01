@@ -1001,6 +1001,7 @@ object DictationController {
                     }
                     return@launch
                 }
+                val durMs = wavDurationMs(wavFile)
                 val client = GeminiLiveClient(
                     settings = s,
                     onInterim = { _, _ -> },
@@ -1017,12 +1018,14 @@ object DictationController {
                                 isHistoryReplay = isHistoryReplay,
                             )
                         }
-                    }
+                    },
+                    audioDurationMs = durMs,
+                    isReplay = true,
                 )
                 activeGeminiLive = client
                 client.start()
                 var offset = 0
-                val step = 16384
+                val step = 4096
                 while (offset < pcm.size) {
                     val end = (offset + step).coerceAtMost(pcm.size)
                     client.sendPcm16(pcm.copyOfRange(offset, end))

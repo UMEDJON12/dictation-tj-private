@@ -68,6 +68,7 @@
     <string name="overlay_qs_auto_send">Auto-send: %1$s</string>
     <string name="overlay_toggle_on">On</string>
     <string name="overlay_toggle_off">Off</string>
+    <string name="overlay_choice_selected">selected</string>
     <string name="overlay_full_settings">Full settings</string>
     <string name="backup_section_title">Settings backup</string>
     <string name="backup_save_button">Save settings to file</string>

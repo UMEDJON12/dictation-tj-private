@@ -97,6 +97,23 @@ object ElevenLabsClient {
             cleaned
         }
     }
+
+    fun buildRealtimeQuery(
+        modelId: String,
+        liveLangMode: String,
+        elevenSmartEdit: Boolean,
+    ): String {
+        val (primary, secondary) = langParams(liveLangMode)
+        return buildString {
+            append("model_id=").append(modelId.trim())
+            append("&audio_format=pcm_16000&commit_strategy=manual")
+            if (primary.isNotEmpty()) append("&language_code=").append(primary)
+            for (sl in secondary) append("&secondary_languages=").append(sl)
+            if (elevenSmartEdit) {
+                append("&transcript_edit=").append(URLEncoder.encode(Defaults.ELEVENLABS_EDIT_PROMPT, "UTF-8").replace("+", "%20"))
+            }
+        }
+    }
 }
 
 class ElevenLabsLiveClient(
@@ -141,21 +158,11 @@ class ElevenLabsLiveClient(
     }
 
     private fun connect(apiKey: String) {
-        val (primary, secondary) = ElevenLabsClient.langParams(settings.liveLangMode)
-        val modelId = settings.transcribeModel.trim()
-        val isScribeV3Live = modelId.equals("scribe_v3_live", ignoreCase = true)
-        val qs = buildString {
-            append("model_id=").append(modelId)
-            append("&audio_format=pcm_16000&commit_strategy=manual")
-            if (primary.isNotEmpty()) append("&language_code=").append(primary)
-            for (sl in secondary) append("&secondary_languages=").append(sl)
-            if (isScribeV3Live && (secondary.isNotEmpty() || primary.isEmpty())) {
-                append("&multilang_mode=true")
-            }
-            if (settings.elevenSmartEdit) {
-                append("&transcript_edit=").append(URLEncoder.encode(Defaults.ELEVENLABS_EDIT_PROMPT, "UTF-8").replace("+", "%20"))
-            }
-        }
+        val qs = ElevenLabsClient.buildRealtimeQuery(
+            modelId = settings.transcribeModel,
+            liveLangMode = settings.liveLangMode,
+            elevenSmartEdit = settings.elevenSmartEdit,
+        )
         val req = Request.Builder()
             .url("wss://api.elevenlabs.io/v1/speech-to-text/realtime?$qs")
             .header("xi-api-key", apiKey)

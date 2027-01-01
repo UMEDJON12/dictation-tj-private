@@ -68,6 +68,7 @@
     <string name="overlay_qs_auto_send">Автоотправка: %1$s</string>
     <string name="overlay_toggle_on">Вкл</string>
     <string name="overlay_toggle_off">Выкл</string>
+    <string name="overlay_choice_selected">выбрано</string>
     <string name="overlay_full_settings">Полные настройки</string>
     <string name="backup_section_title">Резервная копия настроек</string>
     <string name="backup_save_button">Сохранить настройки в файл</string>
